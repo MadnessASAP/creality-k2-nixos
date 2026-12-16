@@ -104,7 +104,9 @@ jobs:
         if: always() && steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
         run: |
           .github/scripts/export-nix-cache.sh "$NIX_CACHE.new"
-          rm -rf "$NIX_CACHE"
+          # The root nix-daemon creates the substituter's directory and
+          # files (log/, nar/, nix-cache-info...) as root.
+          sudo rm -rf "$NIX_CACHE"
           mv "$NIX_CACHE.new" "$NIX_CACHE"
 
       - name: Save Nix cache
