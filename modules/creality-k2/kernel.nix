@@ -82,6 +82,8 @@
         SUN8I_DE2_CCU = yes;
         DRM_PANEL_CREALITY_K2 = yes;
         DRM_FBDEV_EMULATION = yes;
+        # /dev/fb0 for userspace (HelixScreen's fbdev backend), not only fbcon.
+        FB_DEVICE = yes;
         FRAMEBUFFER_CONSOLE = yes;
         FRAMEBUFFER_CONSOLE_ROTATION = yes;
         BACKLIGHT_CLASS_DEVICE = yes;

@@ -69,11 +69,13 @@ klipper.overrideAttrs (old: {
       ]
       old.installPhase;
 
-  # lib/klippy is a verbatim copy of the source tree for Moonraker; drop the
-  # committed prebuilt module there too.
+  # Kalico's klippy.py imports the `klippy` package from its parent
+  # directory, which is nixpkgs' verbatim source copy in lib/klippy: no built
+  # c_helper.so, and the committed prebuilt one. Point it at the built tree.
   postInstall = ''
-    chmod u+w $out/lib/klippy/chelper
-    rm -f $out/lib/klippy/chelper/c_helper.so
+    chmod -R u+w $out/lib/klippy
+    rm -rf $out/lib/klippy
+    ln -s klipper $out/lib/klippy
   '';
 
   meta = old.meta // {
