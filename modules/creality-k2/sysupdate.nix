@@ -183,7 +183,7 @@ in
     };
 
     # Create the source directory once its file system (e.g. UDISK) is mounted.
-    systemd.services.systemd-sysupdate = {
+    systemd.services.systemd-sysupdate-update = {
       unitConfig.RequiresMountsFor = [ cfg.sourceDirectory ];
       serviceConfig.ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${cfg.sourceDirectory}";
     };
@@ -197,7 +197,16 @@ in
       /dev/disk/by-partlabel/env        0x0 0x20000
       /dev/disk/by-partlabel/env-redund 0x0 0x20000
     '';
-    environment.systemPackages = [ fwEnvTools ];
+    environment.systemPackages = [
+      fwEnvTools
+      # systemd installs systemd-sysupdate outside PATH. Use it instead of
+      # `updatectl update`: systemd 262's updatectl passes a 32-bit flags
+      # argument where D-Bus expects 64 bits, which fails on armv7l.
+      (pkgs.runCommand "systemd-sysupdate-bin" { } ''
+        mkdir -p "$out/bin"
+        ln -s ${config.systemd.package}/lib/systemd/systemd-sysupdate "$out/bin/"
+      '')
+    ];
 
     systemd.services.k2-boot-select = {
       description = "Label the booted K2 slot and select the newest slot for the next boot";
@@ -205,7 +214,7 @@ in
       after = [ "local-fs.target" ];
       # Stop, and so select the next slot, after any running update stops.
       before = [
-        "systemd-sysupdate.service"
+        "systemd-sysupdate-update.service"
         "systemd-sysupdated.service"
       ];
       serviceConfig = {

@@ -219,13 +219,15 @@ slot, so manual rollbacks and stock updates stay in place.
 ```sh
 nix build .#sysupdate --out-link k2-sysupdate
 scp k2-sysupdate/*.squashfs root@printer:/mnt/UDISK/updates/
-ssh root@printer updatectl update
+ssh root@printer systemd-sysupdate update
 ssh root@printer systemctl reboot
 ```
 
-`updatectl list` shows the installed and available versions. The
-daily `systemd-sysupdate.timer` also installs new images from the directory,
-but doesn't reboot.
+`systemd-sysupdate list` shows the installed and available versions. The
+daily `systemd-sysupdate-update.timer` also installs new images from the
+directory, but doesn't reboot. `updatectl list` and `updatectl check` work,
+but `updatectl update` fails with "Invalid argument" on the K2: systemd 262's
+`updatectl` passes a 32-bit flags argument where D-Bus expects 64 bits.
 
 **Rolling back.** To boot the other slot from Linux:
 
