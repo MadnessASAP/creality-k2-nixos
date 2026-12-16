@@ -206,6 +206,21 @@
 	status = "okay";
 };
 
+#ifdef K2_LINUX
+/*
+ * The UARTs are clocked from APB1, which the boot loader leaves on the 24 MHz
+ * DCXO. The printer MCUs talk at 230400 baud, which 24 MHz / 16 can only
+ * approximate as 214286 (7% off). Run APB1 at 100 MHz from PLL_PERIPH0, like
+ * APB0: 230400 is then 0.5% off, and the 115200 console 0.5%. Linux only:
+ * U-Boot keeps the DCXO rate it was configured for.
+ */
+&ccu {
+	assigned-clocks = <&ccu CLK_APB1>;
+	assigned-clock-parents = <&ccu CLK_PLL_PERIPH0>;
+	assigned-clock-rates = <100000000>;
+};
+#endif
+
 /* Main motion MCU (Kalico [mcu], /dev/ttyS2). */
 &uart2 {
 	pinctrl-names = "default";

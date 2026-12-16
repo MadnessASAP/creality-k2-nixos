@@ -85,7 +85,7 @@ in
         dontFixup = true;
         buildPhase = ''
           mkdir -p "$out"
-          "$CC" -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+          "$CC" -E -nostdinc -undef -D__DTS__ -DK2_LINUX -x assembler-with-cpp \
             -I arch/arm/boot/dts/allwinner -I scripts/dtc/include-prefixes \
             ${model.dts} \
             | dtc -I dts -O dtb -o "$out/${cfg.deviceTree.name}"
