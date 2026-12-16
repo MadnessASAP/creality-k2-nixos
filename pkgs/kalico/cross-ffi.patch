@@ -1,0 +1,18 @@
+Cross builds: build c_helper.so for the target but don't dlopen it on the build machine.
+Adapted from nixpkgs' klipper cross-ffi.patch for Kalico's get_ffi().
+
+--- a/chelper/__init__.py
++++ b/chelper/__init__.py
+@@ -421,12 +421,6 @@
+                 logging.info("Building C code module %s", DEST_LIB)
+                 do_build_code(cmd % (destlib, " ".join(srcfiles)))
+         FFI_main = _load_ffi()
+-        FFI_lib = FFI_main.dlopen(destlib)
+-        # Setup error logging
+-        pyhelper_logging_callback = FFI_main.callback(
+-            "void(char *)", logging_callback
+-        )
+-        FFI_lib.set_python_logging_callback(pyhelper_logging_callback)
+     return FFI_main, FFI_lib
+ 
+ 

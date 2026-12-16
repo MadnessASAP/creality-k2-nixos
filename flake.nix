@@ -28,6 +28,9 @@
 
           overlays.default = final: _prev: {
             ubootCrealityK2 = final.callPackage ./pkgs/u-boot { };
+            kalico = final.callPackage ./pkgs/kalico { };
+            kalico-k2-config = final.callPackage ./pkgs/kalico/config.nix { };
+            helixscreen = final.callPackage ./pkgs/helixscreen { };
           };
 
           nixosConfigurations.creality-k2 = inputs.nixpkgs.lib.nixosSystem {
@@ -43,6 +46,7 @@
         perSystem =
           { pkgs, system, ... }:
           let
+            cross = pkgs.pkgsCross.armv7l-hf-multiplatform;
             reference = self.nixosConfigurations.creality-k2.extendModules {
               modules = [ { nixpkgs.buildPlatform = system; } ];
             };
@@ -52,7 +56,10 @@
               rootfs = reference.config.system.build.k2Rootfs;
               boot = reference.config.system.build.k2StockBoot;
               sysupdate = reference.config.system.build.k2SysupdateDirectory;
-              uboot = pkgs.pkgsCross.armv7l-hf-multiplatform.callPackage ./pkgs/u-boot { };
+              uboot = cross.callPackage ./pkgs/u-boot { };
+              kalico = cross.callPackage ./pkgs/kalico { };
+              kalico-config = cross.callPackage ./pkgs/kalico/config.nix { };
+              helixscreen = cross.callPackage ./pkgs/helixscreen { };
             };
 
             checks = self.packages.${system};

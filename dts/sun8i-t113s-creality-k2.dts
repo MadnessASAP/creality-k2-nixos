@@ -13,6 +13,9 @@
 
 	aliases {
 		serial0 = &uart0;
+		serial2 = &uart2;
+		serial3 = &uart3;
+		serial5 = &uart5;
 		mmc0 = &mmc2;
 		mmc1 = &mmc1;
 	};
@@ -178,6 +181,19 @@
 		pins = "PB0", "PB1";
 		function = "uart0";
 	};
+
+	/* Printer MCU links. Pins and pull-ups follow the factory device tree. */
+	uart2_pc_pins: uart2-pc-pins {
+		pins = "PC0", "PC1";
+		function = "uart2";
+		bias-pull-up;
+	};
+
+	uart5_pb_pins: uart5-pb-pins {
+		pins = "PB4", "PB5";
+		function = "uart5";
+		bias-pull-up;
+	};
 };
 
 &tcon_lcd0 {
@@ -187,6 +203,32 @@
 &uart0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart0_pb0_pins>;
+	status = "okay";
+};
+
+/* Main motion MCU (Kalico [mcu], /dev/ttyS2). */
+&uart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart2_pc_pins>;
+	status = "okay";
+};
+
+/* The SoC dtsi's PB6/PB7 group, with the factory pull-ups. */
+&uart3_pb_pins {
+	bias-pull-up;
+};
+
+/* Toolhead MCU (Kalico [mcu nozzle_mcu], /dev/ttyS3). */
+&uart3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart3_pb_pins>;
+	status = "okay";
+};
+
+/* RS485 bus to the CFS and closed-loop motor drivers (/dev/ttyS5). */
+&uart5 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart5_pb_pins>;
 	status = "okay";
 };
 

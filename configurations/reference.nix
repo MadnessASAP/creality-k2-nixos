@@ -1,12 +1,14 @@
 # The flake's appliance image: board support, the stock firmware's Wi-Fi, SSH
 # and hostname configuration from rootfs_data, systemd-sysupdate A/B updates
-# from /mnt/UDISK/updates, and root autologin on the console for recovery.
+# from /mnt/UDISK/updates, the Kalico/Moonraker/HelixScreen printer stack, and
+# root autologin on the serial console for recovery.
 { lib, ... }:
 {
   nixpkgs.buildPlatform = lib.mkDefault "x86_64-linux";
 
   services.creality-k2.stockConfig.enable = true;
   services.creality-k2.sysupdate.enable = true;
+  services.creality-k2.printer.enable = true;
 
   # Physical console access is the recovery path when the network is unusable.
   services.getty.autologinUser = "root";

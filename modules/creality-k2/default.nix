@@ -26,6 +26,7 @@ in
     (modulesPath + "/profiles/image-based-appliance.nix")
     ./images.nix
     ./kernel.nix
+    ./printer.nix
     ./root.nix
     ./stock-config.nix
     ./sysupdate.nix

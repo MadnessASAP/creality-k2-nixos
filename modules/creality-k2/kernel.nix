@@ -43,6 +43,9 @@
         SERIAL_8250 = yes;
         SERIAL_8250_CONSOLE = yes;
         SERIAL_8250_DW = yes;
+        # ttyS5 (the RS485 bus) needs more than the default four lines.
+        SERIAL_8250_NR_UARTS = freeform "6";
+        SERIAL_8250_RUNTIME_UARTS = freeform "6";
         SERIAL_OF_PLATFORM = yes;
         SUN20I_D1_CCU = yes;
         SUN20I_D1_R_CCU = yes;
