@@ -1,0 +1,18 @@
+Load the eMMC environment when U-Boot is started over USB FEL.
+
+sunxi picks the environment location from the boot device. A FEL boot
+has none, so with only CONFIG_ENV_IS_IN_MMC enabled env_get_location()
+returns ENVL_UNKNOWN and board_f() hangs. Fall back to MMC, which
+mmc_get_env_dev() resolves to CONFIG_ENV_MMC_DEVICE_INDEX (the eMMC).
+
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -184,6 +184,8 @@
+ 			return ENVL_FAT;
+ 		if (IS_ENABLED(CONFIG_ENV_IS_IN_UBI))
+ 			return ENVL_UBI;
++		if (IS_ENABLED(CONFIG_ENV_IS_IN_MMC))
++			return ENVL_MMC;
+ 	}
+ 
+ 	return ENVL_UNKNOWN;

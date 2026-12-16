@@ -28,6 +28,7 @@ in
     ./kernel.nix
     ./root.nix
     ./stock-config.nix
+    ./sysupdate.nix
     ./udisk.nix
     ./wireless.nix
   ];

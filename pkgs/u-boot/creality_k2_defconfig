@@ -15,7 +15,7 @@ CONFIG_MMC_SUNXI_SLOT_EXTRA=2
 # CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
 CONFIG_BOOTSTD_FULL=y
 CONFIG_BOOTMETH_EXTLINUX=y
-CONFIG_BOOTCOMMAND="run boot-a-nixos"
+CONFIG_BOOTCOMMAND="run boot-auto"
 CONFIG_BOOTDELAY=5
 CONFIG_ENV_SOURCE_FILE="creality-k2"
 CONFIG_ANDROID_BOOT_IMAGE=y
@@ -24,6 +24,16 @@ CONFIG_CMD_BOOTZ=y
 CONFIG_CMD_EXT4=y
 CONFIG_CMD_SYSBOOT=y
 CONFIG_FS_SQUASHFS=y
-CONFIG_ENV_IS_NOWHERE=y
+# Share the factory redundant environment in env (p2) and env-redund (p3).
+# Only the stock A/B selectors are imported; everything else comes from the
+# built-in environment, and nothing is ever saved from U-Boot.
+CONFIG_ENV_IS_IN_MMC=y
 # CONFIG_ENV_IS_IN_FAT is not set
-# CONFIG_ENV_IS_IN_MMC is not set
+CONFIG_ENV_MMC_DEVICE_INDEX=1
+CONFIG_ENV_SIZE=0x20000
+CONFIG_ENV_OFFSET=0x2C00000
+CONFIG_ENV_REDUNDANT=y
+CONFIG_ENV_OFFSET_REDUND=0x2D00000
+CONFIG_ENV_WRITEABLE_LIST=y
+CONFIG_ENV_FLAGS_LIST_STATIC="boot_partition:sw,root_partition:sw"
+# CONFIG_CMD_SAVEENV is not set

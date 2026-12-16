@@ -17,6 +17,7 @@ boot.
 | `nixosModules.creality-k2` (`default`) | Board support module |
 | `nixosConfigurations.creality-k2` | Appliance system: board support, stock configuration, console autologin |
 | `packages.<system>.rootfs` | SquashFS root slot image of the reference system |
+| `packages.<system>.sysupdate` | The `rootfs` image as a systemd-sysupdate source file, plus `SHA256SUMS` |
 | `packages.<system>.boot` | Android boot image v2 for the factory U-Boot |
 | `packages.<system>.uboot` | Mainline U-Boot with SPL |
 | `overlays.default` | Adds `ubootCrealityK2` |
@@ -27,13 +28,15 @@ packages are cross-compiled for `armv7l-hf`.
 ```sh
 nix build .#uboot  --out-link k2-u-boot
 nix build .#rootfs --out-link k2-rootfs.squashfs
+nix build .#sysupdate --out-link k2-sysupdate
 nix build .#boot   --out-link k2-stock-boot.img
 ```
 
 The `rootfs` image is meant to be written to a `rootfsA` or `rootfsB` slot as
 is. It enables `services.creality-k2.stockConfig`, so it joins the Wi-Fi
 network, accepts the SSH keys, and uses the hostname already configured in the
-stock firmware (see [Stock configuration](#stock-configuration)). root is logged
+stock firmware (see [Stock configuration](#stock-configuration)). It installs
+updates with systemd-sysupdate (see [Updates](#updates)). root is logged
 in automatically on the serial and panel consoles for recovery. To add
 services, build your own system with the module.
 
@@ -43,13 +46,15 @@ services, build your own system with the module.
 {
   inputs.creality-k2.url = "git+https://…/creality-k2-nixos";
 
-  outputs = { nixpkgs, creality-k2, ... }: {
+  outputs = { self, nixpkgs, creality-k2, ... }: {
     nixosConfigurations.printer = nixpkgs.lib.nixosSystem {
       modules = [
         creality-k2.nixosModules.creality-k2
         {
           nixpkgs.buildPlatform = "x86_64-linux"; # cross-compile
           system.stateVersion = "26.11";
+          # Needed by services.creality-k2.sysupdate.
+          system.image.version = self.lastModifiedDate;
           # users, networking, services …
         }
       ];
@@ -58,12 +63,14 @@ services, build your own system with the module.
 }
 ```
 
-Build the images from `config.system.build.k2Rootfs` and
+Build the images from `config.system.build.k2Rootfs`,
+`config.system.build.k2SysupdateDirectory` and
 `config.system.build.k2StockBoot`.
 
 The module imports nixpkgs' `profiles/image-based-appliance.nix`, which pulls in
 the minimal profile, disables Nix and `switch-to-configuration`, and makes users
-immutable. Update the device by writing a new image to an offline slot.
+immutable. Update the device by writing a new image to the offline slot, with
+`services.creality-k2.sysupdate` or by hand.
 
 ### Options
 
@@ -82,17 +89,26 @@ immutable. Update the device by writing a new image to an offline slot.
 | `services.creality-k2.stockConfig.wifi.enable` | follows `enable` and `wifi.enable` | wpa_supplicant and DHCP on `wlan0` with the stock config file |
 | `services.creality-k2.stockConfig.ssh.enable` | follows `enable` | OpenSSH with stock authorized keys and host keys |
 | `services.creality-k2.stockConfig.hostname.enable` | follows `enable` | Leave `networking.hostName` empty to use the stock hostname |
+| `services.creality-k2.sysupdate.enable` | `false` | Install root slot images with systemd-sysupdate and select the boot slot |
+| `services.creality-k2.sysupdate.sourceDirectory` | `"/mnt/UDISK/updates"` | Directory to install images from |
+| `services.creality-k2.sysupdate.device` | `"/dev/mmcblk0"` | Disk holding the factory GPT |
+| `services.creality-k2.sysupdate.partitionType` | factory type | GPT type of the root slots |
 
 ## Images
 
 - `uboot/u-boot-sunxi-with-spl.bin` is the combined mainline sunxi image.
   The package also includes `sunxi-spl.bin`, `u-boot.bin`, `u-boot.dtb`, and
-  `.config` for bring-up and inspection. The U-Boot environment lives only in
-  memory.
+  `.config` for bring-up and inspection. U-Boot reads `boot_partition` and
+  `root_partition` from the factory environment and ignores everything else
+  in it (see [Updates](#updates)). It never writes the environment.
 - `rootfs` is a read-only, gzip-compressed SquashFS containing
   `/boot/extlinux/extlinux.conf`, the kernel, initrd, board DTB, and the NixOS
   store closure. It is a **partition image** for either `rootfsA` (p6) or
   `rootfsB` (p7). The build fails if it exceeds the factory 300 MiB slot size.
+  With `system.image.version` set, the file is named
+  `<system.image.id>_<version>.squashfs`.
+- `sysupdate` is a directory holding the `rootfs` image under that name, plus
+  `SHA256SUMS`, ready to copy into the update source directory.
 - `boot` is an Android boot image v2 containing the kernel, compact initrd, and
   board DTB. Use it with the stock U-Boot in `bootA` (p4) or `bootB` (p5),
   paired with the rootfs image from the same build in p6 or p7. The build
@@ -137,8 +153,10 @@ G-code files.
 Earlier builds kept the NixOS overlay in `.nixos-k2-overlay` on `UDISK`. That
 directory is no longer used and can be deleted.
 
-The initrd also accepts the stock command line: `root=/dev/mmcblk0p6` selects
-A and `root=/dev/mmcblk0p7` selects B. An explicit `k2.slot` takes precedence.
+U-Boot passes `k2.slot=A` or `k2.slot=B`, and the initrd mounts p6 or p7 by
+partition number, since systemd-sysupdate renames the slots. The initrd also
+accepts the stock command line: `root=/dev/mmcblk0p6` selects A and
+`root=/dev/mmcblk0p7` selects B. An explicit `k2.slot` takes precedence.
 The initrd provides the stock `rdinit=/rdinit` path and the root image provides
 `init=/init`.
 
@@ -163,27 +181,97 @@ edit the file. The control socket is in `/run/wpa_supplicant/control`, which
 nixpkgs' `wpa_cli` uses by default. The `sockets` directory under
 `/etc/wifi/wpa_supplicant` belongs to the stock firmware and is not used.
 
+## Updates
+
+`services.creality-k2.sysupdate` installs new root images with
+systemd-sysupdate. The reference image enables it, with the commit date of
+this flake (`self.lastModifiedDate`) as `system.image.version`. A dirty tree
+keeps the last commit's date, so commit before building an update.
+
+**Slot labels.** systemd-sysupdate keeps each slot's version in its GPT label:
+
+| Label | Meaning |
+| --- | --- |
+| `nixos-k2_<version>` | A NixOS slot, managed by systemd-sysupdate |
+| `_empty` | A free slot that systemd-sysupdate may write |
+| `rootfsA`, `rootfsB` | Factory labels, e.g. a stock slot. Never touched. |
+
+Every factory partition has the same GPT type, so only these labels decide
+which slots systemd-sysupdate may write. At boot, `k2-boot-select` labels
+the booted slot `nixos-k2_<its version>` if it isn't already, so the running
+slot is always recognized and protected.
+
+**Boot slot.** Mainline U-Boot shares the factory environment in `env` (p2)
+and `env-redund` (p3) with the stock firmware, and reads only
+`root_partition` and `boot_partition` from it. `run boot-auto`, the default,
+boots the slot named by `root_partition`. A slot with `/etc/openwrt_release`
+boots the stock firmware; any other slot boots NixOS. If that fails, it
+tries the other slot. Stock's own updater switches slots through the same
+variables, so either system can hand the printer over to the other.
+
+At shutdown, `k2-boot-select` finds the newest `nixos-k2_*` slot. If it is
+newer than the running system, it points `root_partition` and
+`boot_partition` at it with `fw_setenv`. It never switches to an older
+slot, so manual rollbacks and stock updates stay in place.
+
+**Installing an update:**
+
+```sh
+nix build .#sysupdate --out-link k2-sysupdate
+scp k2-sysupdate/*.squashfs root@printer:/mnt/UDISK/updates/
+ssh root@printer updatectl update
+ssh root@printer systemctl reboot
+```
+
+`updatectl list` shows the installed and available versions. The
+daily `systemd-sysupdate.timer` also installs new images from the directory,
+but doesn't reboot.
+
+**Rolling back.** To boot the other slot from Linux:
+
+```sh
+printf 'boot_partition bootA\nroot_partition rootfsA\n' | fw_setenv -s -
+```
+
+To stop systemd-sysupdate from counting a bad slot as the newest, set its
+label to `_empty` (for p7: `sfdisk --part-label /dev/mmcblk0 7 _empty`).
+Never set the booted slot's label to `_empty`. To boot the other slot once,
+interrupt U-Boot on UART and run `boot-a` or `boot-b`.
+
+**First install.** The printer must already run this flake's U-Boot.
+
+1. Write `packages.<system>.rootfs` with `dd` to a slot that isn't booted.
+2. Point the environment at that slot with `fw_setenv`, as above, or run
+   `boot-a` or `boot-b` from U-Boot. Once booted, the slot labels itself.
+3. Label the other slot `_empty` to let systemd-sysupdate use it. A slot left
+   with its factory label, such as a stock slot, is never written.
+
 ## Bring-up
 
 For initial bring-up, use UART0 at 115200 8N1. If the board is in USB FEL mode,
 test the combined U-Boot image in RAM. Check DRAM detection and that U-Boot can
 read the eMMC partition table (`mmc1` in U-Boot, `mmcblk0` in Linux). Mainline
-U-Boot boots NixOS from `rootfsA` by default. To select a different boot path,
-interrupt autoboot on UART and run one of these commands:
+U-Boot runs `boot-auto`, which boots the slot named by `root_partition` (see
+[Updates](#updates)). To select a different boot path, interrupt autoboot on
+UART and run one of these commands:
 
 | Command | Boot files | Root filesystem |
 | --- | --- | --- |
+| `run boot-auto` | the slot named by `root_partition`, then the other | p6 or p7 |
+| `run boot-a` | stock or NixOS, whichever `rootfsA` holds | p6 |
+| `run boot-b` | stock or NixOS, whichever `rootfsB` holds | p7 |
 | `run boot-a-nixos` | extlinux in `rootfsA` | p6 |
 | `run boot-b-nixos` | extlinux in `rootfsB` | p7 |
 | `run boot-a-stock` | vendor Android image in `bootA` | p6 |
 | `run boot-b-stock` | vendor Android image in `bootB` | p7 |
 
 These commands are built into the default environment. Running one does not
-save a new default or change the factory environment. Each stock command
+change the factory environment; U-Boot cannot save it. The commands address
+slots by partition number, so they work whatever the slot labels are. Each stock command
 expects a matching OpenWrt root filesystem and a Creality Android v2 boot image
 with no ramdisk. Before starting Linux, it enables the eMMC controller in the
-in-RAM copy of the vendor DTB. These commands do not implement the stock
-updater, boot counting, or rollback.
+in-RAM copy of the vendor DTB. There is no boot counting or automatic
+rollback.
 
 On the tested F021, stock B reached OpenWrt under mainline U-Boot but reset
 during startup. The same slot stayed up under the factory U-Boot. Keep the
@@ -225,6 +313,8 @@ vendor boot package at 12 MiB. Before replacing the factory loader, back up the
 eMMC user area through the end of `env-redund` and the secondary GPT, and
 verify the backup against hashes read from the board. On the F021 with this
 verified factory layout, the combined mainline image fits at 128 KiB, before
-the vendor boot package. Read it back before disabling the factory boot0
+the vendor boot package. Also keep a copy of `env` and `env-redund`, which
+the stock firmware and NixOS both write with `fw_setenv`. U-Boot started over
+USB FEL also reads the environment from the eMMC. Read it back before disabling the factory boot0
 signature at 8 KiB. Keep the backup off the device so you can restore it from a
 FEL-loaded U-Boot. The build does not flash or repartition the printer.

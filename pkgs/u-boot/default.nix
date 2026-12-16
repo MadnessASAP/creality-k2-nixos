@@ -13,6 +13,7 @@
   (old: {
     patches = (old.patches or [ ]) ++ [
       ./u-boot-k2-dcxo-fixup.patch
+      ./u-boot-k2-env-fel.patch
       ./u-boot-k2-extlinux-path.patch
     ];
     postPatch = (old.postPatch or "") + ''

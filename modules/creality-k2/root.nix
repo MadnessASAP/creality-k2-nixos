@@ -1,7 +1,7 @@
 # Root filesystem layout for the factory A/B eMMC slots. The OverlayFS layers are:
 #
 #   upper   <rootfs_data>/<overlayDirectory>/upper   NixOS state, shared by both slots
-#   lower   rootfsA or rootfsB                        read-only NixOS SquashFS image
+#   lower   rootfsA (p6) or rootfsB (p7)              read-only NixOS SquashFS image
 #   lower   <rootfs_data>/upper                       stock firmware's overlay, read-only
 #
 # The stock layer is at the bottom, so the NixOS image wins on conflicts and
@@ -30,7 +30,9 @@ in
       description = ''
         Whether to boot from a factory `rootfsA`/`rootfsB` slot with a
         persistent OverlayFS on the shared `rootfs_data` partition. The slot comes from the
-        `k2.slot=A|B` kernel parameter, or from the stock `root=` argument.
+        `k2.slot=A|B` kernel parameter, or from the stock `root=` argument. Slots
+        are addressed by partition number (p6 and p7), since
+        systemd-sysupdate keeps image versions in their GPT labels.
         When disabled, the system must define its own root filesystem.
       '';
     };
@@ -181,7 +183,8 @@ in
           esac
         done
         case "$slot" in
-          A|B) rootDevice="/dev/disk/by-partlabel/rootfs$slot" ;;
+          A) rootDevice=/dev/mmcblk0p6 ;;
+          B) rootDevice=/dev/mmcblk0p7 ;;
           "")
             case "$rootDevice" in
               /dev/mmcblk0p6|/dev/mmcblk0p7) ;;

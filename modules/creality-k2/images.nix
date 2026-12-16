@@ -2,6 +2,8 @@
 # - system.build.k2Rootfs: SquashFS partition image for rootfsA (p6) or rootfsB (p7).
 # - system.build.k2StockBoot: Android boot image v2 for bootA (p4) or bootB (p5),
 #   for use with the factory U-Boot.
+# - system.build.k2SysupdateDirectory: the rootfs as a systemd-sysupdate source
+#   file, `<image id>_<image version>.squashfs`, plus SHA256SUMS.
 {
   config,
   modulesPath,
@@ -10,6 +12,9 @@
 }:
 let
   inherit (config.system.build) toplevel;
+  inherit (config.system.image) id version;
+  rootfsName =
+    if id != null && version != null then "${id}_${version}.squashfs" else "k2-rootfs.squashfs";
   bootFiles = pkgs.buildPackages.runCommand "k2-boot-files" { } ''
     ${config.boot.loader.generic-extlinux-compatible.populateCmd} \
       -c ${toplevel} -d "$out"
@@ -69,7 +74,7 @@ in
       '';
 
   system.build.k2Rootfs =
-    pkgs.buildPackages.runCommand "k2-rootfs.squashfs"
+    pkgs.buildPackages.runCommand rootfsName
       {
         nativeBuildInputs = [ pkgs.buildPackages.squashfsTools ];
         __structuredAttrs = true;
@@ -85,4 +90,11 @@ in
           exit 1
         fi
       '';
+
+  system.build.k2SysupdateDirectory = pkgs.buildPackages.runCommand "${rootfsName}-sysupdate" { } ''
+    mkdir "$out"
+    cp ${config.system.build.k2Rootfs} "$out/${rootfsName}"
+    cd "$out"
+    sha256sum ${rootfsName} > SHA256SUMS
+  '';
 }
