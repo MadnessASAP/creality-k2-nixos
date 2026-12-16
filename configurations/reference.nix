@@ -1,0 +1,16 @@
+# The flake's appliance image: board support plus the stock firmware's Wi-Fi,
+# SSH and hostname configuration from rootfs_data, and root autologin on the
+# console for recovery.
+{ lib, ... }:
+{
+  nixpkgs.buildPlatform = lib.mkDefault "x86_64-linux";
+
+  services.creality-k2.stockConfig.enable = true;
+
+  # Physical console access is the recovery path when the network is unusable.
+  services.getty.autologinUser = "root";
+  # The appliance profile makes users immutable, and root has no password.
+  users.allowNoPasswordLogin = true;
+
+  system.stateVersion = "26.11";
+}

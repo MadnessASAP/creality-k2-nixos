@@ -1,0 +1,22 @@
+Supply the oscillator rate when booting an older K2 slot image.
+
+The original K2 device tree omitted the oscillator frequency, which
+prevents Linux from probing the normal UART. Handle those existing
+SquashFS images without requiring a rootfs rewrite.
+
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -944,1 +944,13 @@
++	if (!fdt_node_check_compatible(blob, 0, "creality,k2")) {
++		int dcxo = fdt_path_offset(blob, "/dcxo-clk");
++		int len;
++
++		if (dcxo >= 0 &&
++		    !fdt_getprop(blob, dcxo, "clock-frequency", &len) &&
++		    len == -FDT_ERR_NOTFOUND) {
++			r = fdt_setprop_u32(blob, dcxo, "clock-frequency", 24000000);
++			if (r)
++				return r;
++		}
++	}
+ #ifdef CONFIG_VIDEO_DT_SIMPLEFB

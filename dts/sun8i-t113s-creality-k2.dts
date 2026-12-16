@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/dts-v1/;
+
+#include "sun8i-t113s.dtsi"
+#include <dt-bindings/clock/sun20i-d1-ccu.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/pwm/pwm.h>
+
+/ {
+	model = "Creality K2";
+	compatible = "creality,k2", "allwinner,sun8i-t113s";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc2;
+		mmc1 = &mmc1;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	vcc_3v3: regulator-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	vcc_1v8: regulator-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	wifi_power: regulator-wifi {
+		compatible = "regulator-fixed";
+		regulator-name = "wifi-3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		vin-supply = <&vcc_3v3>;
+		gpio = <&pio 6 16 GPIO_ACTIVE_HIGH>; /* PG16 */
+		enable-active-high;
+	};
+
+	wifi_pwrseq: wifi-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		clocks = <&ccu CLK_FANOUT1>;
+		clock-names = "ext_clock";
+		assigned-clocks = <&ccu CLK_FANOUT1>;
+		assigned-clock-rates = <32768>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_clock_pin>;
+		reset-gpios = <&pio 6 15 GPIO_ACTIVE_LOW>; /* PG15 */
+		post-power-on-delay-ms = <200>;
+	};
+
+	/* Use only the on/off endpoints until the SoC PWM is supported. */
+	backlight_pwm: pwm-backlight-controller {
+		compatible = "pwm-gpio";
+		#pwm-cells = <3>;
+		gpios = <&pio 5 6 GPIO_ACTIVE_HIGH>; /* PF6 */
+	};
+
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&backlight_pwm 0 100000 PWM_POLARITY_INVERTED>;
+		enable-gpios = <&pio 5 0 GPIO_ACTIVE_HIGH>; /* PF0 */
+		power-supply = <&vcc_3v3>;
+		brightness-levels = <0 1>;
+		default-brightness-level = <1>;
+	};
+};
+
+/* Both Cortex-A7 cores share the same CPU clock and capacity. */
+&cpu0 {
+	capacity-dmips-mhz = <1024>;
+};
+
+&cpu1 {
+	capacity-dmips-mhz = <1024>;
+};
+
+&dcxo {
+	clock-frequency = <24000000>;
+};
+
+&de {
+	status = "okay";
+};
+
+&dsi {
+	pinctrl-names = "default";
+	pinctrl-0 = <&dsi_2lane_pins>;
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	panel@0 {
+		compatible = "creality,k2-f021-panel";
+		reg = <0>;
+		reset-gpios = <&pio 3 19 GPIO_ACTIVE_LOW>; /* PD19 */
+		aux-reset-gpios = <&pio 4 13 GPIO_ACTIVE_LOW>; /* PE13 */
+		backlight = <&backlight>;
+	};
+};
+
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3_pe_pins>;
+	status = "okay";
+
+	touchscreen@14 {
+		compatible = "goodix,gt911";
+		reg = <0x14>;
+		interrupt-parent = <&pio>;
+		interrupts = <4 15 IRQ_TYPE_EDGE_FALLING>; /* PE15 */
+		irq-gpios = <&pio 4 15 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&pio 4 14 GPIO_ACTIVE_HIGH>; /* PE14 */
+	};
+};
+
+&mmc1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc1_pins>;
+	vmmc-supply = <&wifi_power>;
+	mmc-pwrseq = <&wifi_pwrseq>;
+	bus-width = <4>;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	no-mmc;
+	no-sd;
+	non-removable;
+	status = "okay";
+};
+
+&mmc2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc2_pins>;
+	vmmc-supply = <&vcc_3v3>;
+	vqmmc-supply = <&vcc_1v8>;
+	bus-width = <4>;
+	cap-mmc-highspeed;
+	no-sd;
+	no-sdio;
+	non-removable;
+	status = "okay";
+};
+
+&pio {
+	vcc-pb-supply = <&vcc_3v3>;
+	vcc-pc-supply = <&vcc_1v8>;
+	vcc-pg-supply = <&vcc_3v3>;
+
+	dsi_2lane_pins: dsi-2lane-pins {
+		pins = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5";
+		function = "dsi";
+		drive-strength = <30>;
+		bias-disable;
+	};
+
+	i2c3_pe_pins: i2c3-pe-pins {
+		pins = "PE16", "PE17";
+		function = "i2c3";
+	};
+
+	wifi_clock_pin: wifi-clock-pin {
+		pins = "PG11";
+		function = "clk"; /* FANOUT1 */
+	};
+
+	uart0_pb0_pins: uart0-pb0-pins {
+		pins = "PB0", "PB1";
+		function = "uart0";
+	};
+};
+
+&tcon_lcd0 {
+	status = "okay";
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pb0_pins>;
+	status = "okay";
+};
+
+/* On T113s the watchdog supplies the Linux restart handler. */
+&wdt {
+	status = "okay";
+};

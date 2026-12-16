@@ -1,0 +1,42 @@
+drm/sun4i: obtain the D1 DSI module clock during component bind
+
+The D1 TCON TOP registers this clock when its DRM component is bound.
+Requiring it in the DSI platform probe prevents the DSI component
+from joining the aggregate, so TCON TOP never binds. Keep the
+platform-probe clock behavior for the other variants.
+
+---
+diff --git a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+@@ -1056,0 +1057,11 @@
++	/*
++	 * TCON TOP registers the D1 module clock in its component bind
++	 * callback, before the DSI component is bound.
++	 */
++	if (dsi->variant->mod_clk_in_bind) {
++		dsi->mod_clk = devm_clk_get(dev, "mod");
++		if (IS_ERR(dsi->mod_clk))
++			return dev_err_probe(dev, PTR_ERR(dsi->mod_clk),
++					     "Couldn't get the DSI mod clock\n");
++	}
++
+@@ -1155 +1166 @@
+-	if (variant->has_mod_clk) {
++	if (variant->has_mod_clk && !variant->mod_clk_in_bind) {
+@@ -1225,0 +1237,5 @@
++};
++
++static const struct sun6i_dsi_variant sun20i_d1_mipi_dsi_variant = {
++	.has_mod_clk	= true,
++	.mod_clk_in_bind	= true,
+@@ -1240,0 +1257,4 @@
++	{
++		.compatible	= "allwinner,sun20i-d1-mipi-dsi",
++		.data		= &sun20i_d1_mipi_dsi_variant,
++	},
+diff --git a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.h b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.h
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.h
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.h
+@@ -20,0 +21 @@
++	bool			mod_clk_in_bind;

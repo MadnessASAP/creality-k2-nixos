@@ -1,0 +1,22 @@
+Resolve the paths used by NixOS extlinux configs on K2 SquashFS images.
+
+NixOS puts the boot payloads in /boot/nixos and references them from
+/boot/extlinux/extlinux.conf as ../nixos/*. U-Boot's SquashFS reader
+does not resolve the parent-directory component.
+
+--- a/cmd/sysboot.c
++++ b/cmd/sysboot.c
+@@ -27,1 +27,3 @@
+-	struct sysboot_info *info = ctx->userdata;
++	struct sysboot_info *info = ctx->userdata;
++	const char *prefix = "/boot/extlinux/../nixos/";
++	char nixos_path[256];
+@@ -36,1 +38,7 @@
+-	ret = fs_read(file_path, addr, 0, 0, &len_read);
++	if (!strncmp(file_path, prefix, strlen(prefix))) {
++		if (snprintf(nixos_path, sizeof(nixos_path), "/boot/nixos/%s",
++			     file_path + strlen(prefix)) >= sizeof(nixos_path))
++			return -ENAMETOOLONG;
++		file_path = nixos_path;
++	}
++	ret = fs_read(file_path, addr, 0, 0, &len_read);
