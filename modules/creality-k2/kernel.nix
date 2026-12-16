@@ -109,6 +109,9 @@
         EPOLL = yes;
         UNIX = yes;
         INET = yes;
+        # NixOS loads these by default (boot.kernelModules).
+        BLK_DEV_LOOP = yes;
+        TLS = yes;
         IPV6 = yes;
         PACKET = yes;
         CGROUPS = yes;

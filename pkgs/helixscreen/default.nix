@@ -55,7 +55,23 @@ stdenv.mkDerivation (finalAttrs: {
     flex
     git
     pkg-config
-    python3
+    # Build scripts, and the image pre-rendering (LVGLImage.py).
+    (python3.pythonOnBuildForHost.withPackages (p: [
+      p.lz4
+      p.pillow
+      # LVGLImage.py uses Reader.asRGBA8, which later pypng releases dropped.
+      (p.pypng.overridePythonAttrs rec {
+        version = "0.20220715.0";
+        src = p.fetchPypi {
+          pname = "pypng";
+          inherit version;
+          hash = "sha256-c5xDO6lvB4MV3lTA25da7lN8vD4dCuTtmqsMoeQn4sE=";
+        };
+        patches = [ ];
+        pythonImportsCheck = [ "png" ];
+        doCheck = false;
+      })
+    ]))
     which
   ];
   buildInputs = [
@@ -99,6 +115,16 @@ stdenv.mkDerivation (finalAttrs: {
   preBuild = ''
     mkdir -p build/k2
     touch build/k2/.deps-checked
+  ''
+  + lib.optionalString (printerImages != null) ''
+    find assets/images/printers -maxdepth 1 -name '*.png' \
+      ${lib.concatMapStringsSep " " (g: "! -name ${lib.escapeShellArg g}") printerImages} -delete
+  '';
+
+  # Upstream's package-k2 pre-renders the splash and printer images to LVGL
+  # binaries, which load without decoding full-size PNGs on the device.
+  postBuild = ''
+    make SHELL=$SHELL gen-images gen-splash-3d-k2 gen-printer-images
   '';
 
   installPhase = ''
@@ -107,16 +133,14 @@ stdenv.mkDerivation (finalAttrs: {
     mkdir -p $out/share $out/bin
     cp -r $TMPDIR/stage/opt/helixscreen $out/share/helixscreen
     ln -s $out/share/helixscreen/bin/helix-screen $out/bin/helix-screen
+    cp -r build/assets/images/prerendered $out/share/helixscreen/assets/images/
+    cp -r build/assets/images/printers/prerendered $out/share/helixscreen/assets/images/printers/
 
     # Upstream's release-clean-assets: font sources compiled into the binary,
     # macOS icons and developer metadata.
     find $out/share/helixscreen/assets \( -path '*/fonts/*' \
       \( -name '*.c' -o -name '*.ttf' -o -name '*.otf' -o -name .clang-format \) \
       -o -name '*.icns' -o -name mdi-icon-metadata.json.gz \) -delete
-  ''
-  + lib.optionalString (printerImages != null) ''
-    find $out/share/helixscreen/assets/images/printers -maxdepth 1 -name '*.png' \
-      ${lib.concatMapStringsSep " " (g: "! -name ${lib.escapeShellArg g}") printerImages} -delete
   ''
   + ''
     runHook postInstall

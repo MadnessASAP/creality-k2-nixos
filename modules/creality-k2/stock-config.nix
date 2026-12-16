@@ -30,9 +30,24 @@ in
       description = ''
         Whether to run wpa_supplicant on `wlan0` with the stock
         {file}`${wpaConfig}` and configure `wlan0` for DHCP. The file is
-        created if missing. wpa_supplicant never writes it (`update_config=0`),
-        so the stock file stays in effect until it is edited from NixOS, which
-        creates a NixOS copy. `wpa_cli save_config` has no effect.
+        created if missing. Unless {option}`wifi.writable` is set,
+        wpa_supplicant never writes it (`update_config=0`), so the stock file
+        stays in effect until it is edited from NixOS, which creates a NixOS
+        copy, and `wpa_cli save_config` has no effect.
+
+        Members of the `netdev` group may use the control socket in
+        {file}`/run/wpa_supplicant/control`.
+      '';
+    };
+
+    wifi.writable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether wpa_supplicant saves network changes made over its control
+        socket (`SAVE_CONFIG`, from `wpa_cli` or HelixScreen). The first save
+        copies the stock file into the NixOS overlay, after which changes made
+        from the stock firmware no longer reach NixOS.
       '';
     };
 
@@ -70,18 +85,20 @@ in
 
     (lib.mkIf cfg.wifi.enable {
       networking.supplicant.wlan0 = {
-        # Not writable: any write, even an atime update, copies the stock file
-        # up into the NixOS overlay and hides later stock changes. The stock
-        # file stays authoritative until it is edited from NixOS.
+        # Not writable in nixpkgs' sense: its preStart touches the file, and any
+        # write, even an atime update, copies the stock file up into the NixOS
+        # overlay and hides later stock changes.
         configFile.path = wpaConfig;
         # Read after the stock file, so these settings take precedence. The
         # stock file sets update_config=1, and wpa_supplicant would otherwise
-        # save on startup (for example after generating a DIK).
+        # save on startup (for example after generating a DIK) even when
+        # wifi.writable is off.
         extraConf = ''
-          ctrl_interface=/run/wpa_supplicant/control
-          update_config=0
+          ctrl_interface=DIR=/run/wpa_supplicant/control GROUP=netdev
+          update_config=${if cfg.wifi.writable then "1" else "0"}
         '';
       };
+      users.groups.netdev = { };
       systemd.services.supplicant-wlan0 = {
         preStart = lib.mkBefore ''
           if [ ! -e ${wpaConfig} ]; then

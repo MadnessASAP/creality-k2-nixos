@@ -70,6 +70,9 @@ in
         "console=ttyS0,115200n8"
         "console=tty0"
         "fbcon=rotate:1" # Native portrait panel mounted in landscape.
+        # A 16 bpp framebuffer: HelixScreen draws RGB565 on the K2 and would
+        # otherwise convert every frame to the default 32 bpp.
+        "video=DSI-1:480x800-16"
       ];
     };
 

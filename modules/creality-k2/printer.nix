@@ -167,8 +167,8 @@ in
             "*://app.fluidd.xyz"
           ];
         };
-        # The image is the update path.
-        update_manager.enable_auto_refresh = false;
+        # No [update_manager]: the image is the update path, and its system
+        # package provider has nothing to drive on NixOS.
       };
     };
     security.polkit.enable = true;
@@ -194,6 +194,10 @@ in
             [ "$(basename "$f")" = moonraker.conf ] && continue
             cp -r --no-preserve=mode,ownership "$f" ${configDir}/
           done
+          # The tree assumes the stock data directory ([virtual_sdcard] and
+          # friends); Moonraker only serves files from its own.
+          find ${configDir} -name '*.cfg' -exec \
+            sed -i 's|/mnt/UDISK/printer_data/|${cfg.dataDir}/|g' {} +
           chown -R ${user}:${group} ${configDir}
         fi
       '';
@@ -232,8 +236,11 @@ in
       environment = {
         HELIX_DATA_DIR = "${helixscreen}/share/helixscreen";
         HELIX_CONFIG_DIR = "/var/lib/helixscreen";
+        # Thumbnails and decoded images on disk rather than in /var/tmp (RAM).
+        HELIX_CACHE_DIR = "/var/cache/helixscreen";
         HELIX_DISPLAY_BACKEND = "fbdev";
         HELIX_DISABLE_AUTO_UPDATES = "1";
+        HELIX_WPA_SOCKET_DIR = "/run/wpa_supplicant/control";
       };
       # Upstream's K2 release ships this preset as the first-run settings.
       preStart = ''
@@ -247,15 +254,32 @@ in
         WorkingDirectory = "${helixscreen}/share/helixscreen";
         DynamicUser = true;
         StateDirectory = "helixscreen";
+        CacheDirectory = "helixscreen";
+        # wpa_supplicant replies to a client socket here (/tmp is private).
+        RuntimeDirectory = "helixscreen";
         SupplementaryGroups = [
           "video"
           "input"
           "tty"
+          "netdev"
         ];
+        # KDSETMODE KD_GRAPHICS on tty0, so console text doesn't draw over it.
+        AmbientCapabilities = [ "CAP_SYS_TTY_CONFIG" ];
         Restart = "always";
         RestartSec = 3;
       };
     };
+
+    # Wi-Fi networks added on the touchscreen survive a reboot.
+    services.creality-k2.stockConfig.wifi.writable = lib.mkIf cfg.helixscreen.enable (
+      lib.mkDefault true
+    );
+
+    # Upstream's 99-helixscreen-backlight.rules: the video group sets the
+    # backlight (brightness, screen blanking).
+    services.udev.extraRules = lib.mkIf cfg.helixscreen.enable ''
+      ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="${pkgs.coreutils}/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="${pkgs.coreutils}/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"
+    '';
 
     # HelixScreen owns the panel; boot messages still reach it through fbcon
     # before the service starts.
