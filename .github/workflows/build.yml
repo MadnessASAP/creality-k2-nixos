@@ -1,0 +1,115 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Local binary cache of everything cache.nixos.org does not serve (the armv7l
+  # cross toolchain, kernel, systemd, ...), kept in the Actions cache.
+  NIX_CACHE: /home/runner/nix-cache
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Leave time after the builds' own timeout to save what was built.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The image version is the commit date (self.lastModifiedDate).
+          fetch-depth: 0
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            extra-substituters = file://${{ env.NIX_CACHE }}?trusted=1
+            max-jobs = auto
+            cores = 0
+
+      - name: Restore Nix cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.NIX_CACHE }}
+          key: nix-k2-${{ hashFiles('flake.lock', '**/*.nix', 'pkgs/**', 'patches/**', 'dts/**', 'configurations/**') }}
+          restore-keys: nix-k2-
+
+      # One job, so all four builds share a Nix store: sysupdate reuses the
+      # rootfs image, and boot/rootfs share the cross toolchain and kernel.
+      - name: Build uboot
+        timeout-minutes: 300
+        run: nix build -L .#uboot -o result-uboot
+      - name: Build boot
+        timeout-minutes: 300
+        run: nix build -L .#boot -o result-boot
+      - name: Build rootfs
+        timeout-minutes: 300
+        run: nix build -L .#rootfs -o result-rootfs
+      - name: Build sysupdate
+        timeout-minutes: 300
+        run: nix build -L .#sysupdate -o result-sysupdate
+
+      - name: Collect outputs
+        run: |
+          for p in uboot boot rootfs sysupdate; do
+            mkdir -p "out/$p"
+            if [ -d "result-$p" ]; then
+              cp -rL "result-$p"/. "out/$p/"
+            else
+              cp -L "result-$p" "out/$p/$(basename "$(readlink -f "result-$p")" | cut -d- -f2-)"
+            fi
+          done
+          ls -lR out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: uboot
+          path: out/uboot
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boot
+          path: out/boot
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rootfs
+          path: out/rootfs
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sysupdate
+          path: out/sysupdate
+          retention-days: 14
+
+      # Runs after a failed or timed-out build too, so a cold run keeps what
+      # it built. A fresh cache each run drops paths no longer needed.
+      - name: Export Nix cache
+        if: always() && steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
+        run: |
+          .github/scripts/export-nix-cache.sh "$NIX_CACHE.new"
+          rm -rf "$NIX_CACHE"
+          mv "$NIX_CACHE.new" "$NIX_CACHE"
+
+      - name: Save Nix cache
+        if: always() && steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.NIX_CACHE }}
+          key: ${{ steps.restore.outputs.cache-primary-key }}

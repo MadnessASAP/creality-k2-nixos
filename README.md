@@ -40,6 +40,23 @@ updates with systemd-sysupdate (see [Updates](#updates)). root is logged
 in automatically on the serial and panel consoles for recovery. To add
 services, build your own system with the module.
 
+### CI
+
+`.github/workflows/build.yml` builds `uboot`, `boot`, `rootfs` and
+`sysupdate` on `x86_64-linux` for pushes to `main`, pull requests and manual
+runs. It uploads each as a workflow artifact of the same name, kept for 14
+days.
+
+The four builds run in one job, so they share one Nix store. Most of the
+cross closure is not on cache.nixos.org (the armv7l toolchain, kernel and
+systemd, about 2 GB), so the job keeps it between runs:
+`.github/scripts/export-nix-cache.sh` writes those paths to a local binary
+cache, which is saved in the Actions cache. The next run uses it as a
+substituter. The first run builds everything and can take hours. Its cache is
+saved even if the build fails or times out, so a rerun continues where it
+stopped. The repository's Actions cache holds 10 GB, about four of these
+caches; GitHub evicts the least recently used.
+
 ## Using the module
 
 ```nix
