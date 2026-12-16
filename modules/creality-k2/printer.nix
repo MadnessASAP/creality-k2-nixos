@@ -277,7 +277,10 @@ in
 
     # Upstream's 99-helixscreen-backlight.rules: the video group sets the
     # backlight (brightness, screen blanking).
+    # systemd makes the VTs 0600; HelixScreen opens tty0 write-only through
+    # the tty group to switch it to KD_GRAPHICS.
     services.udev.extraRules = lib.mkIf cfg.helixscreen.enable ''
+      SUBSYSTEM=="tty", KERNEL=="tty0", GROUP="tty", MODE="0620"
       ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="${pkgs.coreutils}/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="${pkgs.coreutils}/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"
     '';
 
