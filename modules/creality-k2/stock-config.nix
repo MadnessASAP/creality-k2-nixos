@@ -115,7 +115,9 @@ in
       systemd.network.networks."30-wlan0" = {
         matchConfig.Name = "wlan0";
         networkConfig.DHCP = "yes";
-        linkConfig.RequiredForOnline = "no";
+        # network-online.target means Wi-Fi has an address. Only units that
+        # pull it in wait (up to the wait-online timeout without a radio).
+        linkConfig.RequiredForOnline = "routable";
       };
     })
 
