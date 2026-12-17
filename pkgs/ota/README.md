@@ -14,7 +14,7 @@ first) with these members:
 | `kernel` | Android boot image v2 (kernel and DTB, no ramdisk) | `bootA`/`bootB` |
 | `rootfs` | SquashFS root | `rootfsA`/`rootfsB` |
 | `uboot` | Vendor boot package (TOC1) | the boot package area |
-| `cpio_item_md5` | MD5 sums of the other members | not checked |
+| `cpio_item_md5` | MD5 sums of the other members | not checked by stock; `k2-update` checks it |
 
 There are no signatures. SWUpdate verifies each member's cpio checksum, and
 rejects `sha256` fields because it was built without hash support.
@@ -44,13 +44,11 @@ so boot0 and the factory U-Boot stay as they are.
 The partition labels stay as they are. The other slot keeps the stock
 firmware until the next update.
 
-The image also has a `k2-manifest` member: the sha256 of `sw-description`,
-`kernel` and `rootfs`. The stock SWUpdate skips members its sw-description
-doesn't name, as it does `cpio_item_md5`, and relies on the per-member cpio
-CRC. On NixOS, `k2-update` checks the manifest before it installs anything,
-then runs the same image with SWUpdate 2026.12, picking the mode from the
-slot that is actually running (see
-[Updates](../../modules/creality-k2/README.md#updates)).
+On NixOS, `k2-update` checks every member against `cpio_item_md5` before it
+installs anything, then runs the same image with SWUpdate 2026.12, picking
+the mode from the slot that is actually running (see
+[Updates](../../modules/creality-k2/README.md#updates)). It installs factory
+images the same way.
 
 **The stock updater picks its mode from `boot_partition`, not from the
 running slot.** If a stock slot was booted once from the U-Boot prompt, the

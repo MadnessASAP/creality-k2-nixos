@@ -3,10 +3,10 @@
 # The factory slots keep their labels (rootfsA p6, rootfsB p7, bootA p4,
 # bootB p5): the factory U-Boot loads boot_partition by name and builds the
 # stock kernel's /dev/by-name from them. Updates are the same OTA image the
-# stock firmware installs (pkgs/ota), installed with SWUpdate into the slot
-# that isn't running:
+# stock firmware installs (pkgs/ota), or a stock firmware image, installed
+# with SWUpdate into the slot that isn't running:
 #
-# - k2-update [IMAGE] checks an image's k2-manifest, runs SWUpdate with the
+# - k2-update [IMAGE] checks an image's cpio_item_md5, runs SWUpdate with the
 #   selection for the running slot, re-reads what it wrote and asks to
 #   reboot. Updates only ever start by hand.
 # - k2-slot [status | select A|B] shows what each slot holds and points the

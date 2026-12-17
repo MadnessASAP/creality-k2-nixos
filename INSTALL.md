@@ -87,9 +87,12 @@ again from NixOS:
 `k2-slot` warns if a slot has lost its factory label (an older version of
 this flake renamed them) and prints the `sfdisk` command that restores it.
 
-If the stock slot was overwritten, install a factory OTA image from the
-stock firmware's update files, or write its `kernel` and `rootfs` members to
-a slot by hand.
+If the stock slot was overwritten, install a factory OTA image from NixOS:
+copy it to `/mnt/UDISK/updates` and run `k2-update` with it (see
+[Updates](modules/creality-k2/README.md#updates)). It goes into the slot that
+isn't running and boots next. `k2-update` stops if the image ships a
+different factory U-Boot than the installed one; `--ignore-uboot` installs
+it anyway and keeps the installed U-Boot.
 
 ## Recovery
 

@@ -112,15 +112,11 @@ runCommand "k2-ota-${otaVersion}"
     cp ${shim} kernel
     cp ${rootfs} rootfs
 
-    # Factory images list each member's MD5; nothing on the stock firmware
-    # checks it, but keep the layout.
+    # Each member's MD5, as in factory images. The stock firmware doesn't
+    # check it; k2-update does, before it installs anything.
     md5sum sw-description kernel rootfs > cpio_item_md5
-    # k2-update checks these before installing anything. The stock SWUpdate
-    # skips members that sw-description doesn't name, and relies on the
-    # per-member cpio CRC.
-    sha256sum sw-description kernel rootfs > k2-manifest
 
-    files="sw-description kernel rootfs cpio_item_md5 k2-manifest"
+    files="sw-description kernel rootfs cpio_item_md5"
     chmod 0644 $files
     touch -d @1 $files
     mkdir "$out"

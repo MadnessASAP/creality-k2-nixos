@@ -240,7 +240,8 @@ and builds the stock kernel's `/dev/by-name` from them. NixOS gets the same
 `/dev/by-name` links from a udev rule. What a slot holds is read from the
 slot itself: `/boot/k2-image` for NixOS, `/etc/openwrt_release` for stock.
 
-**Installing an update.** Copy the image to `/mnt/UDISK/updates` or to a USB
+**Installing an update.** Copy the image (this flake's `ota` image, or a
+Creality stock firmware image) to `/mnt/UDISK/updates` or to a USB
 stick, then run `k2-update`:
 
 ```sh
@@ -254,18 +255,24 @@ ssh -t root@printer k2-update /mnt/UDISK/updates/CR0CN200400C10_ota_img_V9….im
 USB sticks, which it mounts read-only under `/run/k2-update`. FAT and ext4
 sticks work; the kernel has no exFAT support. With an image, it:
 
-1. Checks the sha256 of `sw-description`, `kernel` and `rootfs` against the
-   image's `k2-manifest`, so a corrupt or truncated file never reaches a
-   slot.
-2. Takes the running slot from the kernel command line, never from the
+1. Checks every member against the MD5 sums in the image's `cpio_item_md5`,
+   which both stock and NixOS images carry, so a corrupt or truncated file
+   never reaches a slot.
+2. If the image carries a factory U-Boot package (`uboot`, stock images
+   only), compares it with the installed one at 16400 KiB. If they differ,
+   it stops: that firmware may depend on its own U-Boot. `--ignore-uboot`
+   installs it anyway. SWUpdate here never writes the factory U-Boot: it
+   accepts the `awuboot` member and discards it.
+3. Takes the running slot from the kernel command line, never from the
    U-Boot environment, and installs into the other one. It refuses to replace
    the stock firmware unless given `--overwrite-stock`.
-3. Runs SWUpdate with the image's `stable,now_A_next_B` or `now_B_next_A`
-   selection. That writes the shim to the boot partition, the `rootfs` to the
-   root partition, and points `boot_partition`, `root_partition` and
-   `mmc_root` at the new slot.
-4. Re-reads both partitions against the manifest, then asks to reboot
-   (`--reboot` reboots without asking).
+4. Runs SWUpdate with the image's `stable,now_A_next_B` or `now_B_next_A`
+   selection. That writes the `kernel` (the shim, or the stock kernel) to the
+   boot partition, the `rootfs` to the root partition, and points
+   `boot_partition` and `root_partition` at the new slot.
+5. Re-reads both partitions against the MD5 sums and sets `mmc_root`, which
+   stock images leave to the stock updater, then asks to reboot (`--reboot`
+   reboots without asking).
 
 It doesn't look at Klipper or Moonraker, so it works when they are broken,
 and it doesn't stop a running print.

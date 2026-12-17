@@ -5,19 +5,24 @@
 is in nixpkgs. `k2-update` (see
 [Updates](../../modules/creality-k2/README.md#updates)) runs it to install the
 flake's [`ota`](../ota/README.md) image, the file the stock SWUpdate 2019.11
-installs.
+installs, and factory images.
 
-`k2_defconfig` keeps what that image needs and nothing else:
+`k2_defconfig` and one patch keep what these images need and nothing else:
 
 - the libconfig parser for `sw-description`,
 - the `raw` handler for the `installed-directly` `kernel` and `rootfs`
   members,
 - the bootloader handler, with the U-Boot interface on libubootenv and
   `/etc/fw_env.config`, for the `bootenv` section,
+- an `awuboot` handler (`awuboot-dummy.patch`) for factory images' `uboot`
+  member. Allwinner's handler, from its Tina SDK, rewrites the factory
+  U-Boot package; this one reads the member and discards it, so the factory
+  U-Boot the shim relies on stays as it is. `k2-update` refuses an image
+  whose U-Boot differs from the installed one,
 
 with no web server, downloader, Lua, compression or signature support. The
 image has no sha256 fields because the stock SWUpdate rejects them;
-`k2-update` checks its `k2-manifest` instead.
+`k2-update` checks its `cpio_item_md5` instead.
 
 libubootenv also provides the `fw_printenv` and `fw_setenv` that `k2-slot`
 uses.

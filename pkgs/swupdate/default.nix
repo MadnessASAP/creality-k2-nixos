@@ -78,6 +78,10 @@ stdenv.mkDerivation (finalAttrs: {
       HAVE_ZLIB = "y";
     };
 
+  # Accept stock images' "awuboot" member (the factory U-Boot package) and
+  # discard it.
+  patches = [ ./awuboot-dummy.patch ];
+
   postPatch = ''
     cp ${./k2_defconfig} configs/k2_defconfig
     patchShebangs scripts

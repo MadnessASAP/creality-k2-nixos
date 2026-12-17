@@ -6,14 +6,17 @@
 
 usage() {
   cat >&2 <<'USAGE'
-usage: k2-update [--reboot] [--overwrite-stock] [IMAGE]
+usage: k2-update [--reboot] [--overwrite-stock] [--ignore-uboot] [IMAGE]
 
 With no IMAGE, list the OTA images in the update directories and on USB
 sticks. With IMAGE, check it, install it into the slot that isn't running
-and select that slot for the next boot.
+and select that slot for the next boot. IMAGE is a NixOS image built by
+this flake or a Creality stock firmware image.
 
   --reboot           reboot after a successful install without asking
   --overwrite-stock  allow replacing the stock firmware in the other slot
+  --ignore-uboot     install an image whose factory U-Boot differs from the
+                     installed one; the installed U-Boot is kept
 USAGE
   exit 2
 }
@@ -52,7 +55,7 @@ list_images() {
 }
 
 # Offsets and sizes of the image's cpio members ("newc" or "newc with
-# CRC"), and the sha256 of each member listed in its k2-manifest.
+# CRC"), and the MD5 of each member listed in its cpio_item_md5.
 declare -A member_offset=() member_size=() member_hash=()
 
 read_bytes() {
@@ -87,22 +90,57 @@ index_image() {
   [ "$first" = sw-description ] || die "$image: sw-description is not the first member"
 }
 
+# Check every member against cpio_item_md5, which factory images and this
+# flake's images both carry. It guards against corrupted files, not against
+# tampering.
 verify_image() {
   local hash name got
-  [ -n "${member_offset[k2-manifest]-}" ] ||
-    die "$image has no k2-manifest; build it from this flake's ota package"
+  [ -n "${member_offset[cpio_item_md5]-}" ] || die "$image has no cpio_item_md5"
   while read -r hash name; do
-    [ -n "${member_offset[$name]-}" ] || die "$image: $name is in k2-manifest but missing"
+    [ -n "${member_offset[$name]-}" ] || die "$image: $name is in cpio_item_md5 but missing"
     member_hash[$name]=$hash
-  done < <(member k2-manifest)
+  done < <(member cpio_item_md5)
   for name in sw-description kernel rootfs; do
-    [ -n "${member_hash[$name]-}" ] || die "$image: k2-manifest does not list $name"
+    [ -n "${member_hash[$name]-}" ] || die "$image: cpio_item_md5 does not list $name"
   done
   for name in "${!member_hash[@]}"; do
     echo "Checking $name (${member_size[$name]} bytes)"
-    got=$(member "$name" | sha256sum | cut -d' ' -f1)
-    [ "$got" = "${member_hash[$name]}" ] || die "$image: $name is corrupt (sha256 $got)"
+    got=$(member "$name" | md5sum | cut -d' ' -f1)
+    [ "$got" = "${member_hash[$name]}" ] || die "$image: $name is corrupt (md5 $got)"
   done
+}
+
+# The factory U-Boot package (TOC1, "sunxi-package"). boot0 loads it from
+# 16400 KiB, with a backup copy at 12288 KiB.
+uboot_offset=$((16400 * 1024))
+
+uboot_version() {
+  grep -a -o 'U-Boot 20[^)]*)' | head -n 1 || true
+}
+
+# Stock images carry a factory U-Boot package, which our SWUpdate discards
+# (the "awuboot" handler is Allwinner's). Refuse an image whose package
+# differs from the installed one: that firmware may depend on its U-Boot.
+# This runs before SWUpdate, which writes kernel and rootfs before it gets
+# to the uboot member.
+check_uboot() {
+  local size have want
+  [ -n "${member_offset[uboot]-}" ] || return 0
+  size=${member_size[uboot]}
+  [ "$(member uboot | head -c 13)" = sunxi-package ] ||
+    die "$image: the uboot member is not a sunxi-package"
+  [ "$(read_bytes "$device" "$uboot_offset" 13)" = sunxi-package ] ||
+    die "no factory U-Boot package at 16400 KiB on $device"
+  if cmp -s <(member uboot) <(read_bytes "$device" "$uboot_offset" "$size"); then
+    echo "The image's factory U-Boot matches the installed one"
+    return 0
+  fi
+  want=$(member uboot | uboot_version) || true
+  have=$(read_bytes "$device" "$uboot_offset" "$size" | uboot_version) || true
+  if [ "$ignore_uboot" = 0 ]; then
+    die "$image ships a different factory U-Boot (${want:-unknown}) than the installed one (${have:-unknown}); pass --ignore-uboot to install it anyway with the installed U-Boot"
+  fi
+  echo "Warning: keeping the installed factory U-Boot (${have:-unknown}); the image ships ${want:-unknown}" >&2
 }
 
 # Re-read what SWUpdate wrote and compare it with the image.
@@ -114,18 +152,20 @@ verify_written() {
       rootfs) dev="${device}p$(slot_part "$target")" ;;
     esac
     blockdev --flushbufs "$dev"
-    got=$(read_bytes "$dev" 0 "${member_size[$name]}" | sha256sum | cut -d' ' -f1)
+    got=$(read_bytes "$dev" 0 "${member_size[$name]}" | md5sum | cut -d' ' -f1)
     [ "$got" = "${member_hash[$name]}" ] || die "$dev does not match $name after the install"
   done
 }
 
 reboot=0
 overwrite_stock=0
+ignore_uboot=0
 image=
 while [ $# -gt 0 ]; do
   case "$1" in
     --reboot) reboot=1 ;;
     --overwrite-stock) overwrite_stock=1 ;;
+    --ignore-uboot) ignore_uboot=1 ;;
     -h | --help) usage ;;
     -*) usage ;;
     *)
@@ -154,6 +194,7 @@ index_image
 verify_image
 [[ "$(member sw-description)" == *"now_${booted}_next_${target}"* ]] ||
   die "$image has no now_${booted}_next_${target} selection"
+check_uboot
 
 contents=$(slot_contents "$target")
 if [ "$contents" = stock ] && [ "$overwrite_stock" = 0 ]; then
@@ -170,6 +211,9 @@ TMPDIR=/run/swupdate/ swupdate -m -e "$selection" -i "$image" ||
 verify_written "$target"
 [ "$(fw_printenv -n root_partition)" = "rootfs$target" ] ||
   die "SWUpdate did not select slot $target"
+# Stock images don't set mmc_root, the stock kernel's root device; the
+# stock updater does. NixOS ignores it.
+fw_setenv mmc_root "${device}p$(slot_part "$target")"
 echo "Installed $(describe_contents "$(slot_contents "$target")") into slot $target; it boots next"
 
 if [ "$reboot" = 1 ]; then

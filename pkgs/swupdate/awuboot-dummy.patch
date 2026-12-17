@@ -1,0 +1,20 @@
+--- a/handlers/dummy_handler.c
++++ b/handlers/dummy_handler.c
+@@ -49,3 +49,17 @@
+ 				PARTITION_HANDLER,
+ 				NULL);
+ }
++
++/*
++ * Creality K2: stock OTA images carry the factory U-Boot package as an
++ * "awuboot" image, written by a handler in Allwinner's Tina SDK. Accept and
++ * discard it, so the factory U-Boot stays as it is.
++ */
++void awuboot_handler(void);
++
++__attribute__((constructor))
++void awuboot_handler(void)
++{
++	register_handler("awuboot", install_nothing,
++				IMAGE_HANDLER | FILE_HANDLER, NULL);
++}
