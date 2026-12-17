@@ -57,6 +57,11 @@
               boot = reference.config.system.build.k2StockBoot;
               sysupdate = reference.config.system.build.k2SysupdateDirectory;
               uboot = cross.callPackage ./pkgs/u-boot { };
+              ota = pkgs.callPackage ./pkgs/ota {
+                shim = reference.config.system.build.k2StockBoot;
+                rootfs = reference.config.system.build.k2Rootfs;
+                inherit (reference.config.system.image) version;
+              };
               kalico = cross.callPackage ./pkgs/kalico { };
               kalico-config = cross.callPackage ./pkgs/kalico/config.nix { };
               helixscreen = cross.callPackage ./pkgs/helixscreen { };

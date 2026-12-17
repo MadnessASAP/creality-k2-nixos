@@ -50,7 +50,7 @@ jobs:
           key: nix-k2-${{ hashFiles('flake.lock', '**/*.nix', 'pkgs/**', 'patches/**', 'dts/**', 'configurations/**') }}
           restore-keys: nix-k2-
 
-      # One job, so all four builds share a Nix store: sysupdate reuses the
+      # One job, so all builds share a Nix store: sysupdate and ota reuse the
       # rootfs image, and boot/rootfs share the cross toolchain and kernel.
       - name: Build uboot
         timeout-minutes: 300
@@ -64,10 +64,13 @@ jobs:
       - name: Build sysupdate
         timeout-minutes: 300
         run: nix build -L .#sysupdate -o result-sysupdate
+      - name: Build ota
+        timeout-minutes: 300
+        run: nix build -L .#ota -o result-ota
 
       - name: Collect outputs
         run: |
-          for p in uboot boot rootfs sysupdate; do
+          for p in uboot boot rootfs sysupdate ota; do
             mkdir -p "out/$p"
             if [ -d "result-$p" ]; then
               cp -rL "result-$p"/. "out/$p/"
@@ -96,6 +99,11 @@ jobs:
         with:
           name: sysupdate
           path: out/sysupdate
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ota
+          path: out/ota
           retention-days: 14
 
       # Runs after a failed or timed-out build too, so a cold run keeps what
