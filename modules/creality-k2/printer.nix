@@ -218,6 +218,12 @@ in
       nginx.default = true;
     };
 
+    # Pass the browser's Host (and address) through to Moonraker. Without it
+    # the websocket arrives with the upstream's name as Host, Tornado's
+    # same-origin check fails, and Moonraker refuses (403) any origin that
+    # cors_domains doesn't list, such as the printer's IP address.
+    services.nginx.recommendedProxySettings = lib.mkIf (cfg.webInterface != null) (lib.mkDefault true);
+
     networking.firewall.allowedTCPPorts = [
       config.services.moonraker.port
     ]
