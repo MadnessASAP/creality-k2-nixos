@@ -31,8 +31,7 @@ in
         Whether to boot from a factory `rootfsA`/`rootfsB` slot with a
         persistent OverlayFS on the shared `rootfs_data` partition. The slot comes from the
         `k2.slot=A|B` kernel parameter, or from the stock `root=` argument. Slots
-        are addressed by partition number (p6 and p7), since
-        systemd-sysupdate keeps image versions in their GPT labels.
+        are addressed by partition number (p6 and p7).
         When disabled, the system must define its own root filesystem.
       '';
     };

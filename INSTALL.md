@@ -56,11 +56,10 @@ as they are.
 - **Console.** root is logged in automatically on the UART and panel
   consoles, for recovery.
 
-The other slot still holds the stock firmware, under its factory label. To
-let NixOS use it for updates instead, label it `_empty`, for example
-`sfdisk --part-label /dev/mmcblk0 6 _empty` if NixOS runs from p7. After
-that, the stock firmware is gone from that slot once an update writes it.
-See [Updates](modules/creality-k2/README.md#updates).
+The other slot still holds the stock firmware. `k2-update` writes the
+slot that isn't running, so the first update from NixOS replaces it, and
+only with `--overwrite-stock`. See
+[Updates](modules/creality-k2/README.md#updates).
 
 ## Installing by hand
 
@@ -71,19 +70,22 @@ From a root shell on the stock firmware or on NixOS:
 2. Point the environment at that slot:
    `printf 'boot_partition bootB\nroot_partition rootfsB\nmmc_root /dev/mmcblk0p7\n' | fw_setenv -s -`
    (or the `A` names and `p6`).
-3. Reboot. The first NixOS boot labels its slot `nixos-k2_<version>`.
+3. Reboot.
+
+Leave the partition labels as they are. The factory U-Boot and the stock
+updater find the slots by their factory names (`bootA`, `rootfsA`, ...).
 
 ## Returning to the stock firmware
 
-The stock slot is untouched until you label it `_empty` and an update
-overwrites it. To boot it again from NixOS:
+The stock slot is untouched until an update overwrites it. To boot it
+again from NixOS:
 
-1. Restore the factory labels, because stock finds its partitions by label:
-   `sfdisk --part-label /dev/mmcblk0 6 rootfsA` and
-   `sfdisk --part-label /dev/mmcblk0 7 rootfsB`.
-2. Point the environment at the stock slot, for slot A:
-   `printf 'boot_partition bootA\nroot_partition rootfsA\nmmc_root /dev/mmcblk0p6\n' | fw_setenv -s -`
-3. Reboot.
+1. `k2-slot` shows both slots and the current selection. Select the stock
+   slot, for slot A: `k2-slot select A`.
+2. Reboot.
+
+`k2-slot` warns if a slot has lost its factory label (an older version of
+this flake renamed them) and prints the `sfdisk` command that restores it.
 
 If the stock slot was overwritten, install a factory OTA image from the
 stock firmware's update files, or write its `kernel` and `rootfs` members to
@@ -102,5 +104,12 @@ the environment:
 2. For a NixOS slot, interrupt mainline U-Boot (2 seconds) and run
    `run boot-b-nixos` or `run boot-a-nixos`. It reads `root_partition` from
    the eMMC, not from the factory U-Boot's memory.
+
+A slot booted this way runs while the saved environment still names the
+other slot. **Don't install a stock OTA from a stock slot booted this way:**
+the stock updater picks its target from the saved environment, so it
+overwrites the running slot. Select the slot first (`k2-slot select` on
+NixOS, or boot it normally). `k2-update` on NixOS uses the slot that is
+actually running, so it is safe either way.
 
 See [`pkgs/u-boot`](pkgs/u-boot/README.md) for the boot chain.

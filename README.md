@@ -40,17 +40,15 @@ artifacts (see [`.github/workflows`](.github/workflows/README.md)).
 
 | Package | What it is |
 | --- | --- |
-| `ota` | Stock-firmware update file, `CR0CN200400C10_ota_img_V9.<YY>.<MM>.<DD>.<hh>.<mm>.img`. Install it from a USB stick to put NixOS in the spare slot. It writes the `rootfs` and the `boot` shim, and nothing else. See [`pkgs/ota`](pkgs/ota/README.md). |
+| `ota` | Stock-firmware update file, `CR0CN200400C10_ota_img_V9.<YY>.<MM>.<DD>.<hh>.<mm>.img`. Install it from a USB stick on the stock firmware, or with `k2-update` on NixOS, to put NixOS in the spare slot. It writes the `rootfs` and the `boot` shim, and nothing else. See [`pkgs/ota`](pkgs/ota/README.md). |
 | `rootfs` | The NixOS root: a read-only SquashFS partition image for `rootfsA` (p6) or `rootfsB` (p7), at most 300 MiB, with the kernel, initrd and DTB under `/boot`. |
-| `sysupdate` | The `rootfs` image under its versioned name (`nixos-k2_<version>.squashfs`) plus `SHA256SUMS`, for updating an installed system with systemd-sysupdate. |
 | `uboot` | Mainline U-Boot with SPL, an **optional** replacement for the factory boot0. The default install does not use it. See [`pkgs/u-boot`](pkgs/u-boot/README.md). |
 | `boot` | The shim for `bootA`/`bootB`: mainline U-Boot packaged as a stock-style Android boot image, which the factory U-Boot starts in place of a kernel. Included in `ota` and in `rootfs`. |
 
 ```sh
-nix build .#ota       --out-link k2-ota
-nix build .#rootfs    --out-link k2-rootfs.squashfs
-nix build .#sysupdate --out-link k2-sysupdate
-nix build .#uboot     --out-link k2-u-boot
+nix build .#ota    --out-link k2-ota
+nix build .#rootfs --out-link k2-rootfs.squashfs
+nix build .#uboot  --out-link k2-u-boot
 ```
 
 The flake also provides `nixosModules.creality-k2` for building your own
@@ -66,6 +64,7 @@ system, `nixosConfigurations.creality-k2` (the reference image above),
 - [`pkgs/u-boot`](pkgs/u-boot/README.md): the factory boot chain, the shim,
   mainline SPL bring-up and factory loader recovery.
 - [`pkgs/ota`](pkgs/ota/README.md): the stock update format.
+- [`pkgs/swupdate`](pkgs/swupdate/README.md): SWUpdate for `k2-update`.
 - [`.github/workflows`](.github/workflows/README.md): CI and its Nix cache.
 
 ## License

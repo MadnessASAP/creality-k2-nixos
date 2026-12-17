@@ -37,7 +37,7 @@
             modules = [
               self.nixosModules.creality-k2
               ./configurations/reference.nix
-              # Each commit is a newer systemd-sysupdate version.
+              # Each commit is a newer image version.
               { system.image.version = inputs.nixpkgs.lib.mkDefault self.lastModifiedDate; }
             ];
           };
@@ -55,7 +55,6 @@
             packages = {
               rootfs = reference.config.system.build.k2Rootfs;
               boot = reference.config.system.build.k2StockBoot;
-              sysupdate = reference.config.system.build.k2SysupdateDirectory;
               uboot = cross.callPackage ./pkgs/u-boot { };
               ota = pkgs.callPackage ./pkgs/ota {
                 shim = reference.config.system.build.k2StockBoot;

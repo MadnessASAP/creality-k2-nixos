@@ -41,9 +41,23 @@ and `rootfs` to the matching `rootfsA`/`rootfsB`. It then sets
 and `version`, and clears the `swu_*` variables. It has no `uboot` member,
 so boot0 and the factory U-Boot stay as they are.
 
-The first NixOS boot labels its slot `nixos-k2_<version>`. The other slot
-keeps the stock firmware and its factory label, so systemd-sysupdate never
-writes it.
+The partition labels stay as they are. The other slot keeps the stock
+firmware until the next update.
+
+The image also has a `k2-manifest` member: the sha256 of `sw-description`,
+`kernel` and `rootfs`. The stock SWUpdate skips members its sw-description
+doesn't name, as it does `cpio_item_md5`, and relies on the per-member cpio
+CRC. On NixOS, `k2-update` checks the manifest before it installs anything,
+then runs the same image with SWUpdate 2026.12, picking the mode from the
+slot that is actually running (see
+[Updates](../../modules/creality-k2/README.md#updates)).
+
+**The stock updater picks its mode from `boot_partition`, not from the
+running slot.** If a stock slot was booted once from the U-Boot prompt, the
+saved environment names the other slot, and the stock updater overwrites the
+running one. A preinstall script can't guard against this: SWUpdate runs
+preinstall scripts only after streamed (`installed-directly`) images are
+written, in 2019.11 and in 2026.12.
 
 ## Testing without a printer
 

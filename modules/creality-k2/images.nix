@@ -4,10 +4,9 @@
 #   factory boot0 and U-Boot start it like a stock kernel; it is mainline
 #   U-Boot, which boots NixOS from the matching rootfs slot.
 # - system.build.k2ChainUboot: the mainline U-Boot inside the shim.
-# - system.build.k2SysupdateDirectory: the rootfs as a systemd-sysupdate source
-#   file, `<image id>_<image version>.squashfs`, plus SHA256SUMS.
 {
   config,
+  lib,
   modulesPath,
   pkgs,
   ...
@@ -20,8 +19,11 @@ let
   bootFiles = pkgs.buildPackages.runCommand "k2-boot-files" { } ''
     ${config.boot.loader.generic-extlinux-compatible.populateCmd} \
       -c ${toplevel} -d "$out"
-    # The slot's shim, copied to its bootA/bootB by k2-boot-select.
+    # The slot's shim, copied to its bootA/bootB by `k2-slot select`.
     cp ${config.system.build.k2StockBoot} "$out/k2-stock-boot.img"
+    # What the slot holds, for k2-slot and k2-update.
+    printf 'IMAGE_ID=%s\nIMAGE_VERSION=%s\n' ${lib.escapeShellArg (toString id)} ${lib.escapeShellArg (toString version)} \
+      > "$out/k2-image"
   '';
   # make-squashfs.nix puts store entries at the filesystem root for ISOs.
   # The tarball helper assembles a full root with /nix/store and /boot.
@@ -96,11 +98,4 @@ in
           exit 1
         fi
       '';
-
-  system.build.k2SysupdateDirectory = pkgs.buildPackages.runCommand "${rootfsName}-sysupdate" { } ''
-    mkdir "$out"
-    cp ${config.system.build.k2Rootfs} "$out/${rootfsName}"
-    cd "$out"
-    sha256sum ${rootfsName} > SHA256SUMS
-  '';
 }

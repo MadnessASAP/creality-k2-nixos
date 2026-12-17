@@ -29,7 +29,7 @@ in
     ./printer.nix
     ./root.nix
     ./stock-config.nix
-    ./sysupdate.nix
+    ./slots.nix
     ./udisk.nix
     ./wireless.nix
   ];

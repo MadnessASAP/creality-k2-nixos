@@ -3,18 +3,18 @@
 `nixosModules.creality-k2` adds board support for the K2 base (F021). The
 flake's reference image, `nixosConfigurations.creality-k2`
 ([`configurations/reference.nix`](../../configurations/reference.nix)),
-enables the stock configuration, systemd-sysupdate and the printer stack, and
+enables the stock configuration, `k2-update` and the printer stack, and
 logs root in automatically on the serial and panel consoles for recovery.
 
 | File | Covers |
 | --- | --- |
 | `default.nix` | Options, model selection, device tree |
 | `kernel.nix` | Kernel configuration |
-| `images.nix` | `rootfs`, `sysupdate` and `boot` (shim) images |
+| `images.nix` | `rootfs` and `boot` (shim) images |
 | `root.nix` | Initrd and the OverlayFS root |
 | `stock-config.nix` | Stock Wi-Fi, SSH and hostname |
 | `printer.nix` | Kalico, Moonraker, web interface, HelixScreen |
-| `sysupdate.nix` | systemd-sysupdate and boot slot selection |
+| `slots.nix` | `k2-update` (SWUpdate) and `k2-slot` (boot slot selection) |
 | `udisk.nix` | `UDISK` mount |
 | `wireless.nix` | AIC8800DC driver and firmware |
 
@@ -31,7 +31,7 @@ logs root in automatically on the serial and panel consoles for recovery.
         {
           nixpkgs.buildPlatform = "x86_64-linux"; # cross-compile
           system.stateVersion = "26.11";
-          # Needed by services.creality-k2.sysupdate.
+          # Names the OTA image and each slot's /boot/k2-image.
           system.image.version = self.lastModifiedDate;
           # users, networking, services …
         }
@@ -41,15 +41,14 @@ logs root in automatically on the serial and panel consoles for recovery.
 }
 ```
 
-Build the images from `config.system.build.k2Rootfs`,
-`config.system.build.k2SysupdateDirectory` and
+Build the images from `config.system.build.k2Rootfs` and
 `config.system.build.k2StockBoot` (the shim). For a stock OTA image of your
 own system, call [`pkgs/ota`](../../pkgs/ota) with them, as `flake.nix` does.
 
 The module imports nixpkgs' `profiles/image-based-appliance.nix`, which pulls in
 the minimal profile, disables Nix and `switch-to-configuration`, and makes users
 immutable. Update the device by writing a new image to the offline slot, with
-`services.creality-k2.sysupdate` or by hand.
+`k2-update` (`services.creality-k2.update`) or by hand.
 
 ## Options
 
@@ -69,10 +68,9 @@ immutable. Update the device by writing a new image to the offline slot, with
 | `services.creality-k2.stockConfig.wifi.writable` | `false`; `true` with HelixScreen | Let wpa_supplicant save network changes (`SAVE_CONFIG`) |
 | `services.creality-k2.stockConfig.ssh.enable` | follows `enable` | OpenSSH with stock authorized keys and host keys |
 | `services.creality-k2.stockConfig.hostname.enable` | follows `enable` | Leave `networking.hostName` empty to use the stock hostname |
-| `services.creality-k2.sysupdate.enable` | `false` | Install root slot images with systemd-sysupdate and select the boot slot |
-| `services.creality-k2.sysupdate.sourceDirectory` | `"/mnt/UDISK/updates"` | Directory to install images from |
-| `services.creality-k2.sysupdate.device` | `"/dev/mmcblk0"` | Disk holding the factory GPT |
-| `services.creality-k2.sysupdate.partitionType` | factory type | GPT type of the root slots |
+| `services.creality-k2.update.enable` | `false` | Install `k2-update` and `k2-slot` |
+| `services.creality-k2.update.imageDirectories` | `[ "/mnt/UDISK/updates" ]` | Where `k2-update` lists OTA images, besides USB sticks |
+| `services.creality-k2.update.device` | `"/dev/mmcblk0"` | Disk holding the factory GPT |
 | `services.creality-k2.printer.enable` | `false` | Run Kalico, Moonraker, a web interface and HelixScreen |
 | `services.creality-k2.printer.dataDir` | `"/mnt/UDISK/kalico/printer_data"` | Moonraker data directory: config, gcodes, logs, database |
 | `services.creality-k2.printer.model` | `"k2-base"` | Config tree that seeds an empty config directory |
@@ -87,9 +85,9 @@ immutable. Update the device by writing a new image to the offline slot, with
   **partition image** for either `rootfsA` (p6) or `rootfsB` (p7). The build
   fails if it exceeds the factory 300 MiB slot size. With
   `system.image.version` set, the file is named
-  `<system.image.id>_<version>.squashfs`.
-- `k2SysupdateDirectory` holds the `rootfs` image under that name, plus
-  `SHA256SUMS`, ready to copy into the update source directory.
+  `<system.image.id>_<version>.squashfs`. `/boot/k2-image` records
+  `IMAGE_ID` and `IMAGE_VERSION`, so `k2-slot` and `k2-update` can tell
+  what a slot holds.
 - `k2StockBoot` is the shim for `bootA` (p4) or `bootB` (p5); see
   [`pkgs/u-boot`](../../pkgs/u-boot/README.md#factory-boot-chain). The build
   fails if it exceeds the factory 16 MiB boot slot size.
@@ -143,7 +141,7 @@ Earlier builds kept the NixOS overlay in `.nixos-k2-overlay` on `UDISK`. That
 directory is no longer used and can be deleted.
 
 Mainline U-Boot passes `k2.slot=A` or `k2.slot=B`, and the initrd mounts p6
-or p7 by partition number, since systemd-sysupdate renames the slots. The
+or p7 by partition number. The
 initrd also accepts the stock command line: `root=/dev/mmcblk0p6` selects A
 and `root=/dev/mmcblk0p7` selects B. An explicit `k2.slot` takes precedence.
 The initrd provides the stock `rdinit=/rdinit` path and the root image
@@ -229,67 +227,68 @@ in its settings or in `/var/lib/helixscreen/settings.json`.
 
 ## Updates
 
-`services.creality-k2.sysupdate` installs new root images with
-systemd-sysupdate. The reference image enables it, with the commit date of
-this flake (`self.lastModifiedDate`) as `system.image.version`. A dirty tree
+`services.creality-k2.update` installs `k2-update` and `k2-slot`. Updates
+use the flake's `ota` image, the same file the stock firmware installs from
+a USB stick (see [`pkgs/ota`](../../pkgs/ota/README.md)), and only ever
+start by hand. The reference image enables it, with the commit date of this
+flake (`self.lastModifiedDate`) as `system.image.version`. A dirty tree
 keeps the last commit's date, so commit before building an update.
 
-**Slot labels.** systemd-sysupdate keeps each slot's version in its GPT label:
+**Slot labels.** The partitions keep their factory names (`bootA`, `bootB`,
+`rootfsA`, `rootfsB`): the factory U-Boot loads `boot_partition` by name,
+and builds the stock kernel's `/dev/by-name` from them. NixOS gets the same
+`/dev/by-name` links from a udev rule. What a slot holds is read from the
+slot itself: `/boot/k2-image` for NixOS, `/etc/openwrt_release` for stock.
 
-| Label | Meaning |
-| --- | --- |
-| `nixos-k2_<version>` | A NixOS slot, managed by systemd-sysupdate |
-| `_empty` | A free slot that systemd-sysupdate may write |
-| `rootfsA`, `rootfsB` | Factory labels, e.g. a stock slot. Never touched. |
-
-Every factory partition has the same GPT type, so only these labels decide
-which slots systemd-sysupdate may write. At boot, `k2-boot-select` labels
-the booted slot `nixos-k2_<its version>` if it isn't already, so the running
-slot is always recognized and protected.
-
-**Boot slot.** The factory U-Boot loads `boot_partition` (`bootA` or
-`bootB`). For a NixOS slot, that holds the shim, whose mainline U-Boot boots
-the slot named by `root_partition` (see
-[the factory boot chain](../../pkgs/u-boot/README.md#factory-boot-chain)).
-Both U-Boots share the factory environment in `env` (p2) and `env-redund`
-(p3) with the stock firmware, and the mainline one reads only
-`root_partition` and `boot_partition` from it. Stock's own updater switches
-slots through the same variables, so either system can hand the printer over
-to the other.
-
-At shutdown, `k2-boot-select` finds the newest `nixos-k2_*` slot. If it is
-newer than the running system, it copies that slot's
-`/boot/k2-stock-boot.img` to the matching `bootA`/`bootB` if it differs, and
-points `root_partition` and `boot_partition` at it with `fw_setenv`. While
-the factory boot0 is active, it won't select a slot without a shim. It never
-switches to an older slot, so manual rollbacks and stock updates stay in
-place.
-
-**Installing an update:**
+**Installing an update.** Copy the image to `/mnt/UDISK/updates` or to a USB
+stick, then run `k2-update`:
 
 ```sh
-nix build .#sysupdate --out-link k2-sysupdate
-scp k2-sysupdate/*.squashfs root@printer:/mnt/UDISK/updates/
-ssh root@printer systemd-sysupdate update
-ssh root@printer systemctl reboot
+nix build .#ota --out-link k2-ota
+scp k2-ota/*.img root@printer:/mnt/UDISK/updates/
+ssh root@printer k2-update        # lists the images found
+ssh -t root@printer k2-update /mnt/UDISK/updates/CR0CN200400C10_ota_img_V9….img
 ```
 
-systemd-sysupdate only writes a slot labelled `_empty`, so after the first
-install, label the stock slot `_empty` (see [INSTALL.md](../../INSTALL.md#first-boot)).
+`k2-update` with no argument lists the images in `/mnt/UDISK/updates` and on
+USB sticks, which it mounts read-only under `/run/k2-update`. FAT and ext4
+sticks work; the kernel has no exFAT support. With an image, it:
 
-`systemd-sysupdate list` shows the installed and available versions. The
-daily `systemd-sysupdate-update.timer` also installs new images from the
-directory, but doesn't reboot. `updatectl list` and `updatectl check` work,
-but `updatectl update` fails with "Invalid argument" on the K2: systemd 262's
-`updatectl` passes a 32-bit flags argument where D-Bus expects 64 bits.
+1. Checks the sha256 of `sw-description`, `kernel` and `rootfs` against the
+   image's `k2-manifest`, so a corrupt or truncated file never reaches a
+   slot.
+2. Takes the running slot from the kernel command line, never from the
+   U-Boot environment, and installs into the other one. It refuses to replace
+   the stock firmware unless given `--overwrite-stock`.
+3. Runs SWUpdate with the image's `stable,now_A_next_B` or `now_B_next_A`
+   selection. That writes the shim to the boot partition, the `rootfs` to the
+   root partition, and points `boot_partition`, `root_partition` and
+   `mmc_root` at the new slot.
+4. Re-reads both partitions against the manifest, then asks to reboot
+   (`--reboot` reboots without asking).
 
-**Rolling back.** To boot the other slot from Linux:
+It doesn't look at Klipper or Moonraker, so it works when they are broken,
+and it doesn't stop a running print.
 
-```sh
-printf 'boot_partition bootA\nroot_partition rootfsA\n' | fw_setenv -s -
+**Choosing the boot slot.** `k2-slot` shows both slots: what each holds,
+what its boot partition holds, which slot is booted (`*`) and which the
+environment selects next (`>`). It warns if a slot has lost its factory
+label. `k2-slot select A` (or `B`) selects a slot for the next boot. For a
+NixOS slot it first copies the slot's shim to its boot partition. A stock
+slot needs a stock kernel in its boot partition. It sets `boot_partition`,
+`root_partition` and `mmc_root`, like the stock updater. Nothing changes the
+selection behind your back.
+
+```console
+# k2-slot
+SLOT   ROOT CONTENTS                 BOOT
+A*>    p6   NixOS 20261217043029     bootA (p4): U-Boot shim
+B      p7   stock firmware           bootB (p5): stock kernel
+
+* booted (A), > next boot: boot_partition=bootA root_partition=rootfsA
+# k2-slot select B
 ```
 
-To stop systemd-sysupdate from counting a bad slot as the newest, set its
-label to `_empty` (for p7: `sfdisk --part-label /dev/mmcblk0 7 _empty`).
-Never set the booted slot's label to `_empty`. To boot the other slot once,
-see [Recovery](../../INSTALL.md#recovery).
+**Rolling back.** `k2-slot select` the other slot and reboot. To boot a slot
+once without changing the selection, see
+[Recovery](../../INSTALL.md#recovery).

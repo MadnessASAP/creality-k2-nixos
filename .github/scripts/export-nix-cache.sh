@@ -11,7 +11,7 @@ set -euo pipefail
 
 dest=$1
 shift
-[ $# -gt 0 ] || set -- uboot boot rootfs sysupdate
+[ $# -gt 0 ] || set -- uboot boot rootfs
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

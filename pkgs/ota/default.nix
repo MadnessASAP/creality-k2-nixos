@@ -1,5 +1,5 @@
 # An OTA image that the stock K2 firmware installs from a USB stick, to move
-# a stock printer to NixOS.
+# a stock printer to NixOS, and that k2-update installs on NixOS.
 #
 # The format is the factory one: a SWUpdate (2019.11) cpio archive in the
 # "newc with CRC" format, with sw-description first. The stock master-server
@@ -115,8 +115,12 @@ runCommand "k2-ota-${otaVersion}"
     # Factory images list each member's MD5; nothing on the stock firmware
     # checks it, but keep the layout.
     md5sum sw-description kernel rootfs > cpio_item_md5
+    # k2-update checks these before installing anything. The stock SWUpdate
+    # skips members that sw-description doesn't name, and relies on the
+    # per-member cpio CRC.
+    sha256sum sw-description kernel rootfs > k2-manifest
 
-    files="sw-description kernel rootfs cpio_item_md5"
+    files="sw-description kernel rootfs cpio_item_md5 k2-manifest"
     chmod 0644 $files
     touch -d @1 $files
     mkdir "$out"

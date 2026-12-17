@@ -47,10 +47,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.NIX_CACHE }}
-          key: nix-k2-${{ hashFiles('flake.lock', '**/*.nix', 'pkgs/**', 'patches/**', 'dts/**', 'configurations/**') }}
+          key: nix-k2-${{ hashFiles('flake.lock', '**/*.nix', 'modules/**', 'pkgs/**', 'patches/**', 'dts/**', 'configurations/**') }}
           restore-keys: nix-k2-
 
-      # One job, so all builds share a Nix store: sysupdate and ota reuse the
+      # One job, so all builds share a Nix store: ota reuses the
       # rootfs image, and boot/rootfs share the cross toolchain and kernel.
       - name: Build uboot
         timeout-minutes: 300
@@ -61,16 +61,13 @@ jobs:
       - name: Build rootfs
         timeout-minutes: 300
         run: nix build -L .#rootfs -o result-rootfs
-      - name: Build sysupdate
-        timeout-minutes: 300
-        run: nix build -L .#sysupdate -o result-sysupdate
       - name: Build ota
         timeout-minutes: 300
         run: nix build -L .#ota -o result-ota
 
       - name: Collect outputs
         run: |
-          for p in uboot boot rootfs sysupdate ota; do
+          for p in uboot boot rootfs ota; do
             mkdir -p "out/$p"
             if [ -d "result-$p" ]; then
               cp -rL "result-$p"/. "out/$p/"
@@ -94,11 +91,6 @@ jobs:
         with:
           name: rootfs
           path: out/rootfs
-          retention-days: 14
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sysupdate
-          path: out/sysupdate
           retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
