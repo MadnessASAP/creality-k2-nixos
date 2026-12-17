@@ -15,7 +15,7 @@ let
   cfg = config.services.creality-k2.printer;
   udisk = config.hardware.creality-k2.udisk;
 
-  kalico = pkgs.callPackage ../../pkgs/kalico { };
+  kalico = pkgs.callPackage ../../pkgs/kalico { printerDataDir = cfg.dataDir; };
   kalicoConfig = pkgs.callPackage ../../pkgs/kalico/config.nix { };
   helixscreen = pkgs.callPackage ../../pkgs/helixscreen { };
 

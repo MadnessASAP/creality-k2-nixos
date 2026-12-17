@@ -10,6 +10,10 @@
   klipper,
   python3,
   writeShellScript,
+  # Where Jacob10383's extras keep their state (CFS boxes, power-loss
+  # recovery, Z tilt bias, Spoolman location). They hardcode the stock
+  # firmware's data directory.
+  printerDataDir ? "/mnt/UDISK/printer_data",
 }:
 let
   version = "0-unstable-2026-12-15";
@@ -48,6 +52,12 @@ klipper.overrideAttrs (old: {
 
     substituteInPlace ./chelper/__init__*.py \
       --replace-fail 'GCC_CMD = "gcc"' 'GCC_CMD = "${stdenv.cc.targetPrefix}cc"'
+  ''
+  + lib.optionalString (printerDataDir != "/mnt/UDISK/printer_data") ''
+    grep -rlF /mnt/UDISK/printer_data . | while read -r f; do
+      substituteInPlace "$f" \
+        --replace-fail /mnt/UDISK/printer_data ${lib.escapeShellArg printerDataDir}
+    done
   '';
 
   # Kalico caches parsed cffi declarations under ~/.cache/klippy.
