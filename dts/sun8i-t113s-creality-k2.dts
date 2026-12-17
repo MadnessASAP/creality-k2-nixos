@@ -24,6 +24,31 @@
 		stdout-path = "serial0:115200n8";
 	};
 
+	/*
+	 * Started from the factory boot0, OP-TEE stays resident and provides
+	 * PSCI 1.0. Mainline U-Boot with its own PSCI rewrites this node.
+	 */
+	psci {
+		compatible = "arm,psci-1.0", "arm,psci-0.2";
+		method = "smc";
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * OP-TEE and its shared memory, as reserved by the factory
+		 * U-Boot (0x41900000-0x41ffffff). Unused, but harmless, when
+		 * the mainline SPL starts U-Boot without OP-TEE.
+		 */
+		optee@41900000 {
+			reg = <0x41900000 0x700000>;
+			no-map;
+		};
+	};
+
 	vcc_3v3: regulator-3v3 {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc-3v3";

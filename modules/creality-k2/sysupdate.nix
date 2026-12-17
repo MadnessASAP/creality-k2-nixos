@@ -2,9 +2,10 @@
 #
 # systemd-sysupdate writes new rootfs images from a local directory into the
 # spare factory slot (rootfsA p6 or rootfsB p7) and stores the image version
-# in the slot's GPT label. At shutdown, k2-boot-select points the stock U-Boot
-# environment (root_partition/boot_partition, shared with the stock
-# firmware's updater) at the newest NixOS slot.
+# in the slot's GPT label. At shutdown, k2-boot-select copies the newest NixOS
+# slot's shim to its boot partition and points the stock U-Boot environment
+# (root_partition/boot_partition, shared with the stock firmware's updater)
+# at that slot.
 {
   config,
   lib,
@@ -96,9 +97,46 @@ let
          [ "$(${fwPrintenv} -n boot_partition 2>/dev/null || true)" = "boot$bestSlot" ]; then
         return 0
       fi
+      if ! install_shim "$bestSlot"; then
+        echo "Not selecting slot $bestSlot: the factory U-Boot could not start it" >&2
+        return 0
+      fi
       echo "Selecting slot $bestSlot ($prefix$best) for the next boot"
       printf 'boot_partition boot%s\nroot_partition rootfs%s\n' "$bestSlot" "$bestSlot" |
         ${fwSetenv} -s -
+    }
+
+    # Whether the factory boot0 at 8 KiB is active, so that the factory
+    # U-Boot starts the shim in bootA/bootB rather than mainline U-Boot
+    # starting NixOS directly.
+    factory_boot0() {
+      [ "$(dd if="$device" bs=1 skip=8196 count=8 status=none)" = eGON.BT0 ]
+    }
+
+    # Copy the slot's shim (/boot/k2-stock-boot.img in its rootfs) to its
+    # boot partition: rootfsA (p6) pairs with bootA (p4), rootfsB with bootB.
+    install_shim() {
+      local part bootpart mnt shim rc=0
+      part=$(slot_part "$1")
+      bootpart=$((part - 2))
+      mnt=$(mktemp -d)
+      if ! mount -t squashfs -o ro "''${device}p$part" "$mnt"; then
+        rmdir "$mnt"
+        return 1
+      fi
+      shim=$mnt/boot/k2-stock-boot.img
+      if [ -f "$shim" ]; then
+        if ! cmp -s -n "$(stat -c %s "$shim")" "$shim" "''${device}p$bootpart"; then
+          echo "Writing the shim of slot $1 to boot$1 (p$bootpart)"
+          dd if="$shim" of="''${device}p$bootpart" bs=1M conv=fsync status=none || rc=1
+        fi
+      elif factory_boot0; then
+        echo "Slot $1 has no /boot/k2-stock-boot.img" >&2
+        rc=1
+      fi
+      umount "$mnt"
+      rmdir "$mnt"
+      return $rc
     }
 
     case "''${1:-}" in
@@ -216,6 +254,10 @@ in
       before = [
         "systemd-sysupdate-update.service"
         "systemd-sysupdated.service"
+      ];
+      path = [
+        pkgs.util-linux
+        pkgs.diffutils
       ];
       serviceConfig = {
         Type = "oneshot";

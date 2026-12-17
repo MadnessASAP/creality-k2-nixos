@@ -1,7 +1,9 @@
 # Flashable images for the factory eMMC layout:
 # - system.build.k2Rootfs: SquashFS partition image for rootfsA (p6) or rootfsB (p7).
-# - system.build.k2StockBoot: Android boot image v2 for bootA (p4) or bootB (p5),
-#   for use with the factory U-Boot.
+# - system.build.k2StockBoot: the shim for bootA (p4) or bootB (p5). The
+#   factory boot0 and U-Boot start it like a stock kernel; it is mainline
+#   U-Boot, which boots NixOS from the matching rootfs slot.
+# - system.build.k2ChainUboot: the mainline U-Boot inside the shim.
 # - system.build.k2SysupdateDirectory: the rootfs as a systemd-sysupdate source
 #   file, `<image id>_<image version>.squashfs`, plus SHA256SUMS.
 {
@@ -18,6 +20,8 @@ let
   bootFiles = pkgs.buildPackages.runCommand "k2-boot-files" { } ''
     ${config.boot.loader.generic-extlinux-compatible.populateCmd} \
       -c ${toplevel} -d "$out"
+    # The slot's shim, copied to its bootA/bootB by k2-boot-select.
+    cp ${config.system.build.k2StockBoot} "$out/k2-stock-boot.img"
   '';
   # make-squashfs.nix puts store entries at the filesystem root for ISOs.
   # The tarball helper assembles a full root with /nix/store and /boot.
@@ -49,26 +53,28 @@ let
   };
 in
 {
+  system.build.k2ChainUboot = pkgs.callPackage ../../pkgs/u-boot { chain = true; };
+
   system.build.k2StockBoot =
     pkgs.buildPackages.runCommand "k2-stock-boot.img"
       {
         nativeBuildInputs = [ pkgs.buildPackages.mkbootimg-osm0sis ];
       }
       ''
-        # Match the factory bootB header and page layout. Keep the DTB's
-        # declared address clear of the ramdisk and the image at 0x43000000.
-        # The stock U-Boot supplies root= and init= for the selected slot.
+        # The stock header layout: kernel at 0x40008000, where the chain
+        # U-Boot is linked, no ramdisk, and a DTB at 0x41156a00. The factory
+        # U-Boot requires a DTB but passes its own; U-Boot ignores both.
         mkbootimg \
           --header_version 2 --pagesize 2048 --board sun8i_arm \
           --base 0x40000000 --kernel_offset 0x00008000 \
           --ramdisk_offset 0x01000000 --second_offset 0x00f00000 \
-          --tags_offset 0x00000100 --dtb_offset 0x02000000 \
-          --kernel ${toplevel}/kernel --ramdisk ${toplevel}/initrd \
-          --dtb ${toplevel}/dtbs/${config.hardware.deviceTree.name} \
+          --tags_offset 0x00000100 --dtb_offset 0x01156a00 \
+          --kernel ${config.system.build.k2ChainUboot}/u-boot.bin \
+          --dtb ${config.hardware.deviceTree.dtbSource}/${config.hardware.deviceTree.name} \
           -o "$out"
 
         if (( $(stat -c %s "$out") > 16 * 1024 * 1024 )); then
-          echo "K2 stock boot image exceeds the 16 MiB boot slot size" >&2
+          echo "K2 shim exceeds the 16 MiB boot slot size" >&2
           exit 1
         fi
       '';
