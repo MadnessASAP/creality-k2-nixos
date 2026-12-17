@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 /dts-v1/;
 
+/*
+ * The SoC is a T113-i (the stock device tree says "allwinner,t113_i",
+ * sun8iw20p1): the same sun8iw20 die as the T113-s, with external DRAM.
+ * Mainline has no T113-i binding or .dtsi, so this builds on the T113-s
+ * one and keeps "allwinner,sun8i-t113s" as the fallback compatible.
+ */
 #include "sun8i-t113s.dtsi"
 #include <dt-bindings/clock/sun20i-d1-ccu.h>
 #include <dt-bindings/gpio/gpio.h>
@@ -9,7 +15,7 @@
 
 / {
 	model = "Creality K2";
-	compatible = "creality,k2", "allwinner,sun8i-t113s";
+	compatible = "creality,k2", "allwinner,sun8i-t113i", "allwinner,sun8i-t113s";
 
 	aliases {
 		serial0 = &uart0;
@@ -219,6 +225,15 @@
 		function = "uart5";
 		bias-pull-up;
 	};
+};
+
+/*
+ * Linux runs non-secure behind OP-TEE, and nothing in the boot chain sets
+ * CNTVOFF, so after a cold power-on each core's virtual counter has a random
+ * offset. Use the physical counter, which both cores share.
+ */
+&{/timer} {
+	arm,cpu-registers-not-fw-configured;
 };
 
 &tcon_lcd0 {
