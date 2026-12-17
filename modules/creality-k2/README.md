@@ -14,6 +14,7 @@ logs root in automatically on the serial and panel consoles for recovery.
 | `root.nix` | Initrd and the OverlayFS root |
 | `stock-config.nix` | Stock Wi-Fi, SSH and hostname |
 | `printer.nix` | Kalico, Moonraker, web interface, HelixScreen |
+| `camera.nix` | Chamber camera (go2rtc) |
 | `slots.nix` | `k2-update` (SWUpdate) and `k2-slot` (boot slot selection) |
 | `udisk.nix` | `UDISK` mount |
 | `wireless.nix` | AIC8800DC driver and firmware |
@@ -76,6 +77,9 @@ immutable. Update the device by writing a new image to the offline slot, with
 | `services.creality-k2.printer.model` | `"k2-base"` | Config tree that seeds an empty config directory |
 | `services.creality-k2.printer.webInterface` | `"fluidd"` | `"fluidd"`, `"mainsail"` or `null` |
 | `services.creality-k2.printer.helixscreen.enable` | `true` | Run HelixScreen on the panel |
+| `services.creality-k2.printer.camera.enable` | follows `printer.enable` | Stream the chamber camera with go2rtc |
+| `services.creality-k2.printer.camera.resolution` | `"1920x1080"` | H264 frame size requested from the camera |
+| `services.creality-k2.printer.camera.fps` | `15` | Frame rate requested from the camera |
 
 ## Images
 
@@ -102,7 +106,9 @@ patches in [`patches/`](../../patches) make the display work: one fixes the
 D1 DSI module clock, and one adds the F021's ST7701 panel.
 
 The board device tree, [`dts/sun8i-t113s-creality-k2.dts`](../../dts),
-enables the printer UARTs with the factory pin assignments. It also
+enables the printer UARTs with the factory pin assignments and both USB
+ports: the OTG port as a host port for the chamber camera (VBUS on PF3), and
+the second EHCI/OHCI pair. It also
 declares OP-TEE's PSCI and reserves OP-TEE's memory, since the factory boot
 chain leaves OP-TEE resident.
 
@@ -202,6 +208,27 @@ The `k2-base` tree, from Jacob10383's `k2-base-combo` branch, is a **best
 guess** for the base K2, derived from the K2 Pro configs. Check it before
 printing. The stock firmware's `/mnt/UDISK/printer_data` is left alone: its
 configuration is for Creality's Klipper and does not work with Kalico.
+
+## Camera
+
+The chamber camera is a UVC camera on the SoC's OTG port, which the device
+tree runs as a host port. It encodes H264 itself; the stock firmware streams
+that at 1920x1080 and 15 fps over WebRTC. `printer.camera` does the same with
+[go2rtc](https://github.com/AlexxIT/go2rtc), without transcoding:
+
+- udev links the camera's capture node to `/dev/k2-camera`;
+- go2rtc reads H264 from it as the `chamber` stream, only while someone
+  watches. Its API listens on `127.0.0.1:1984` and serves only the WebRTC,
+  MSE and snapshot endpoints (`api.allow_paths`), with no web UI;
+- nginx proxies `/webcam/` on port 80 to that API, so WebRTC signalling uses
+  the web interface's port. The media flows over port 8555 (TCP and UDP);
+- Moonraker announces it as `[webcam chamber]` with `service: webrtc-go2rtc`,
+  so Fluidd, Mainsail and other Moonraker clients find it without setup.
+
+Snapshots (`/webcam/api/frame.jpeg?src=chamber`, used for timelapses and
+thumbnails) decode one H264 keyframe with ffmpeg. `v4l2-ctl` is installed to
+inspect the camera:
+`v4l2-ctl -d /dev/k2-camera --list-formats-ext`.
 
 ## Wi-Fi
 

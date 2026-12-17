@@ -71,6 +71,16 @@
 		regulator-always-on;
 	};
 
+	/* VBUS for the OTG port (stock DTB: usb0-vbus, PF3, active low). */
+	reg_usb0_vbus: regulator-usb0-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "usb0-vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-enable-ramp-delay = <1000>;
+		gpio = <&pio 5 3 GPIO_ACTIVE_LOW>; /* PF3 */
+	};
+
 	wifi_power: regulator-wifi {
 		compatible = "regulator-fixed";
 		regulator-name = "wifi-3v3";
@@ -143,6 +153,19 @@
 	};
 };
 
+/*
+ * The OTG port, routed to EHCI0/OHCI0 in host mode, carries the chamber
+ * camera; EHCI1/OHCI1 drive the second port (stock: usbc1, the hub for a
+ * nozzle camera or a USB stick).
+ */
+&ehci0 {
+	status = "okay";
+};
+
+&ehci1 {
+	status = "okay";
+};
+
 &i2c3 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c3_pe_pins>;
@@ -183,6 +206,14 @@
 	no-sd;
 	no-sdio;
 	non-removable;
+	status = "okay";
+};
+
+&ohci0 {
+	status = "okay";
+};
+
+&ohci1 {
 	status = "okay";
 };
 
@@ -284,6 +315,21 @@
 &uart5 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart5_pb_pins>;
+	status = "okay";
+};
+
+/*
+ * Stock runs the OTG port as OTG with ID on PG7, but only the chamber camera
+ * is wired to it, so it is a host port here.
+ */
+&usb_otg {
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* Stock usbc1 has no switchable VBUS ("nocare"). */
+&usbphy {
+	usb0_vbus-supply = <&reg_usb0_vbus>;
 	status = "okay";
 };
 

@@ -24,6 +24,7 @@ in
 {
   imports = [
     (modulesPath + "/profiles/image-based-appliance.nix")
+    ./camera.nix
     ./images.nix
     ./kernel.nix
     ./printer.nix

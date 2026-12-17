@@ -2,7 +2,8 @@
 
 NixOS for the Creality K2 3D printer. A Nix flake cross-builds a NixOS image
 for the K2 base model (F021: Allwinner T113-i, 512 MiB DDR3, eMMC). The image
-runs Kalico, Moonraker, Fluidd and HelixScreen on the printer's own board.
+runs Kalico, Moonraker, Fluidd and HelixScreen on the printer's own board,
+and streams the chamber camera with go2rtc.
 It installs from a USB stick through the stock firmware's updater, into the
 spare A/B slot, and leaves the stock firmware and bootloaders in place.
 
@@ -27,6 +28,7 @@ See [INSTALL.md](INSTALL.md) to install it.
 | Kalico printer configs | `3f30133` | Jacob10383/kalico: `config/k2-base` (from the `k2-base-combo` branch, a best guess), `k2` and `k2-pro` |
 | Moonraker | 0.10.0 | nixpkgs |
 | Fluidd (or Mainsail) | 1.36.2 | nixpkgs |
+| go2rtc | 1.10.0 | nixpkgs, H264 passthrough from the chamber camera |
 | HelixScreen | 1.1.4 | [prestonbrown/helixscreen](https://github.com/prestonbrown/helixscreen), built from source with upstream's `k2` target |
 
 Not replaced: the factory boot0, OP-TEE and U-Boot, which start the image,
