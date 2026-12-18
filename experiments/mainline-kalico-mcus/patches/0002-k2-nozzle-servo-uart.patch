@@ -1,0 +1,169 @@
+diff --git a/src/stm32/Kconfig b/src/stm32/Kconfig
+index 21bee8bcb944227ada9189bf68cf9dc5e527b291..8cd5abb7c4d929c8a6cc873826dc8854797eca47 100644
+--- a/src/stm32/Kconfig
++++ b/src/stm32/Kconfig
+@@ -598,3 +598,10 @@ config STM32_CANBUS_PH13_PH14
+     default y if STM32_MMENU_CANBUS_PH13_PH14 || STM32_CMENU_CANBUS_PH13_PH14
+ 
+ endif
++
++config K2_NOZZLE_MOTOR_UART
++    bool "K2 nozzle motor UART bridge (PB10/PB11)"
++    depends on MACH_K2_GD32F303XB && STM32_SERIAL_USART2
++    help
++        Bounded request/reply transport for the K2 extruder servo.
++        Do not enable on the main board, where these pins drive XY.
+diff --git a/src/stm32/Makefile b/src/stm32/Makefile
+index e677699ea79e2c0c59b0e317998aae0c640b316b..7f923bf8a07d03cd8682dcc3f909f98da2f85b7e 100644
+--- a/src/stm32/Makefile
++++ b/src/stm32/Makefile
+@@ -121,3 +121,5 @@ flash: $(OUT)klipper.bin lib/hidflash/hid-flash
+ serialflash: $(OUT)klipper.bin
+ 	@echo "  Flashing $< to $(FLASH_DEVICE) via stm32flash"
+ 	$(Q)stm32flash -w $< -v -g 0 $(FLASH_DEVICE)
++
++src-$(CONFIG_K2_NOZZLE_MOTOR_UART) += stm32/k2_motor_uart.c
+diff --git a/src/stm32/k2_motor_uart.c b/src/stm32/k2_motor_uart.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..638a480361d83e8c7093531fbefda416173ab2b3
+--- /dev/null
++++ b/src/stm32/k2_motor_uart.c
+@@ -0,0 +1,138 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// K2 nozzle-side servo UART transport. Application USART2 remains untouched.
++#include <string.h>
++#include "board/armcm_boot.h"
++#include "board/irq.h"
++#include "board/misc.h"
++#include "command.h"
++#include "internal.h"
++#include "sched.h"
++
++#define CAPACITY 48
++#define BUS_BAUD 230400
++#define UART USART3
++#define UART_ON (USART_CR1_UE | USART_CR1_TE | USART_CR1_RE)
++#define RX_ERRORS (USART_SR_ORE | USART_SR_FE | USART_SR_NE)
++enum { OK, NO_REPLY, UART_ERROR, OVERFLOW, BUSY, BAD_ARG };
++
++static struct {
++    struct timer deadline;
++    struct task_wake wake;
++    uint8_t tx[CAPACITY], rx[CAPACITY];
++    volatile uint8_t sending, report, status, ntx, itx, nrx;
++    uint8_t enabled;
++    uint32_t token;
++} bus;
++
++DECL_CONSTANT_STR("RESERVE_PINS_k2_motor_uart", "PB10,PB11");
++
++static void
++k2_uart_irq(void)
++{
++    uint32_t sr = UART->SR;
++    if (sr & (RX_ERRORS | USART_SR_RXNE)) {
++        uint8_t data = UART->DR;
++        if (bus.sending) {
++            if (sr & RX_ERRORS)
++                bus.status = UART_ERROR;
++            else if (bus.nrx < CAPACITY)
++                bus.rx[bus.nrx++] = data;
++            else
++                bus.status = OVERFLOW;
++        }
++    }
++    if ((sr & USART_SR_TXE) && (UART->CR1 & USART_CR1_TXEIE)) {
++        if (bus.itx < bus.ntx)
++            UART->DR = bus.tx[bus.itx++];
++        else
++            UART->CR1 &= ~USART_CR1_TXEIE;
++    }
++}
++
++static uint_fast8_t
++k2_uart_deadline(struct timer *timer)
++{
++    if (bus.itx != bus.ntx || !(UART->SR & USART_SR_TC))
++        bus.status = UART_ERROR;
++    else if (bus.status == OK && !bus.nrx)
++        bus.status = NO_REPLY;
++    UART->CR1 = UART_ON;
++    bus.sending = 0;
++    bus.report = 1;
++    sched_wake_task(&bus.wake);
++    return SF_DONE;
++}
++
++static void
++k2_uart_task(void)
++{
++    if (!sched_check_wake(&bus.wake) || !bus.report)
++        return;
++    // No writer while bus.report remains set. Do not send output in IRQ context.
++    sendf("k2_uart_reply token=%u status=%c data=%.*s",
++          bus.token, bus.status, bus.nrx, bus.rx);
++    bus.report = 0;
++}
++DECL_TASK(k2_uart_task);
++
++void
++command_k2_uart_enable(uint32_t *args)
++{
++    if (bus.enabled)
++        return;
++    enable_pclock((uint32_t)UART);
++    UART->CR1 = 0;
++    UART->CR2 = 0;
++    UART->CR3 = 0;
++    UART->BRR = DIV_ROUND_CLOSEST(get_pclock_frequency((uint32_t)UART),
++                                  BUS_BAUD);
++    gpio_peripheral(GPIO('B', 11), GPIO_FUNCTION(7), 1);
++    gpio_peripheral(GPIO('B', 10), GPIO_FUNCTION(7), 0);
++    armcm_enable_irq(k2_uart_irq, USART3_IRQn, 2);
++    UART->CR1 = UART_ON;
++    bus.enabled = 1;
++}
++DECL_COMMAND(command_k2_uart_enable, "k2_uart_enable");
++
++void
++command_k2_uart_exchange(uint32_t *args)
++{
++    uint32_t token = args[0], ms = args[1], len = args[2];
++    if (!bus.enabled || !len || len > CAPACITY || ms < 5 || ms > 100) {
++        sendf("k2_uart_reply token=%u status=%c data=%.*s",
++              token, BAD_ARG, 0, bus.rx);
++        return;
++    }
++    irqstatus_t flag = irq_save();
++    if (bus.sending || bus.report) {
++        irq_restore(flag);
++        sendf("k2_uart_reply token=%u status=%c data=%.*s",
++              token, BUSY, 0, bus.rx);
++        return;
++    }
++    bus.token = token;
++    bus.ntx = len;
++    bus.itx = bus.nrx = 0;
++    bus.status = OK;
++    memcpy(bus.tx, command_decode_ptr(args[3]), len);
++    // Flush previous noise/late replies before opening a new receive window.
++    (void)UART->SR;
++    (void)UART->DR;
++    bus.sending = 1;
++    bus.deadline.func = k2_uart_deadline;
++    bus.deadline.waketime = timer_read_time() + timer_from_us(ms * 1000);
++    sched_add_timer(&bus.deadline);
++    UART->CR1 = UART_ON | USART_CR1_RXNEIE | USART_CR1_TXEIE;
++    irq_restore(flag);
++}
++DECL_COMMAND(command_k2_uart_exchange,
++             "k2_uart_exchange token=%u timeout_ms=%c data=%*s");
++
++static void
++k2_uart_shutdown(void)
++{
++    if (bus.enabled)
++        UART->CR1 = UART_ON;
++    bus.sending = bus.report = 0;
++}
++DECL_SHUTDOWN(k2_uart_shutdown);

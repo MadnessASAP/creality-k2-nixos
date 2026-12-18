@@ -1,0 +1,86 @@
+diff --git a/src/generic/armcm_link.lds.S b/src/generic/armcm_link.lds.S
+index 2ec8307f70192ff9be237102fe76251760bed697..b5ef61ae09249de025d8fdd9c45a5387a7e23b31 100644
+--- a/src/generic/armcm_link.lds.S
++++ b/src/generic/armcm_link.lds.S
+@@ -11,7 +11,13 @@ OUTPUT_ARCH(arm)
+ 
+ MEMORY
+ {
++#if CONFIG_MACH_K2_GD32F303
++  rom (rx) : ORIGIN = CONFIG_FLASH_APPLICATION_ADDRESS,
++             LENGTH = CONFIG_FLASH_SIZE
++                      - (CONFIG_FLASH_APPLICATION_ADDRESS - CONFIG_FLASH_BOOT_ADDRESS)
++#else
+   rom (rx) : ORIGIN = CONFIG_FLASH_APPLICATION_ADDRESS , LENGTH = CONFIG_FLASH_SIZE
++#endif
+   ram (rwx) : ORIGIN = CONFIG_RAM_START , LENGTH = CONFIG_RAM_SIZE
+ }
+ 
+diff --git a/src/stm32/k2_motor_uart.c b/src/stm32/k2_motor_uart.c
+index 638a480361d83e8c7093531fbefda416173ab2b3..9964363a93cb97c70e7916e37b9e83013c2ed644 100644
+--- a/src/stm32/k2_motor_uart.c
++++ b/src/stm32/k2_motor_uart.c
+@@ -26,7 +26,7 @@ static struct {
+ 
+ DECL_CONSTANT_STR("RESERVE_PINS_k2_motor_uart", "PB10,PB11");
+ 
+-static void
++void
+ k2_uart_irq(void)
+ {
+     uint32_t sr = UART->SR;
+@@ -63,7 +63,7 @@ k2_uart_deadline(struct timer *timer)
+     return SF_DONE;
+ }
+ 
+-static void
++void
+ k2_uart_task(void)
+ {
+     if (!sched_check_wake(&bus.wake) || !bus.report)
+@@ -128,7 +128,7 @@ command_k2_uart_exchange(uint32_t *args)
+ DECL_COMMAND(command_k2_uart_exchange,
+              "k2_uart_exchange token=%u timeout_ms=%c data=%*s");
+ 
+-static void
++void
+ k2_uart_shutdown(void)
+ {
+     if (bus.enabled)
+diff --git a/src/stm32/k2_servo_wake.c b/src/stm32/k2_servo_wake.c
+index 256a46283b9afc0b11f26c9a68f4b276575ee371..547d54f93a771d5a27fe0adf9493419cc87024f1 100644
+--- a/src/stm32/k2_servo_wake.c
++++ b/src/stm32/k2_servo_wake.c
+@@ -31,8 +31,8 @@ write_levels(uint32_t high)
+     GPIOB->BSRR = high | ((PINS & ~high) << 16);
+ }
+ 
+-static void
+-restore(void)
++void
++k2_servo_restore_wake_pins(void)
+ {
+     if (armed) {
+         write_levels(saved);
+@@ -43,7 +43,7 @@ restore(void)
+ static uint_fast8_t
+ wake_expired(struct timer *timer)
+ {
+-    restore();
++    k2_servo_restore_wake_pins();
+     return SF_DONE;
+ }
+ 
+@@ -91,10 +91,10 @@ command_k2_servo_release(uint32_t *args)
+     irqstatus_t irq = irq_save();
+     if (armed) {
+         sched_del_timer(&wake_timer);
+-        restore();
++        k2_servo_restore_wake_pins();
+     }
+     irq_restore(irq);
+     sendf("k2_servo_release_status status=%c", 0);
+ }
+ DECL_COMMAND(command_k2_servo_release, "k2_servo_release");
+-DECL_SHUTDOWN(restore);
++DECL_SHUTDOWN(k2_servo_restore_wake_pins);

@@ -1,92 +1,88 @@
-# Experimental F021 mainline-Kalico MCU bring-up
+# Experimental F021 Kalico MCU port
 
-**Not a drop-in replacement or a flash package.** Nothing in this directory
-changes the NixOS seed, service, CI, or factory firmware. See the [reconstructed
-schematic and evidence](interconnect.md) for the stock interconnect.
+See [the stock MCU interconnect and evidence](interconnect.md). This is a
+separate F021 bring-up path; it does not change the NixOS service or seed.
 
-| Entry point | What it does | What remains |
-| --- | --- | --- |
-| `diagnostics.cfg` | Standalone two-MCU Kalico host configuration: native CS1237 raw acquisition, LIS2DW, three NTC inputs. No motors, heater outputs or probe motion. | Requires compatible and already booting Kalico MCU apps; firmware reset-time GPIO still has to be validated with actuator power isolated. |
-| `printer.cfg` | Candidate native CoreXY, TMC2208 Z, CS1237 `[load_cell_probe]`, heater/fan control, filament switch, safe-Z-home and mesh. | Intentionally won't load unless `commissioned-local.cfg` exists. Native probe also refuses motion until actual force calibration. This file does not wake the servos or configure their stall mode. Not a print profile. |
-| `dictionary-test.config` | Builds unmodified Kalico's STM32F103 compatibility target and real protocol dictionary with USART2 PA2/PA3 at 230400. | Deliberately a flash-base **test** build. Its clocks and flash map are not the stock K2's. Do not install that binary on either board. |
+| Component | What is implemented |
+| --- | --- |
+| [GD32 firmware patches](patches) | GD32F303RET6 main and GD32F303CBT6 nozzle targets, 120 MHz clock, 230400-baud host USART on PA2/PA3, separate flash/RAM sizes, applications linked at the stock 0x08003000. They reuse the STM32F1 peripheral implementation and keep SWD available. |
+| [App packer](firmware/pack.py) | Verified stock-format in-place header writing: main is CRC-16/XMODEM (0x1021), nozzle is non-reflected 0x8005 (init 0), both use a 32-bit length. Verified against the two stock binaries in the F021 OTA. |
+| [Servo add-on](host/k2_servo.py) | Explicit wake/addressing, protection queries, optional explicit fault clear, and native G28 wrapped with read-back stall mode and protected-mode restoration. The main servo bus is ttyS5. E uses the bounded PB10/PB11 nozzle-side UART patch. |
+| [Diagnostics](diagnostics.cfg) | Native two-MCU CS1237 raw acquisition, LIS2DW and thermistor inputs; no host-configured motion or heat outputs. |
+| [Printer candidate](printer.cfg) | Native CoreXY, Z TMC2208, CS1237 load-cell probe, heater/fans, filament sensor and mesh. Only the closed-loop servo path needs the board-specific host add-on for this candidate. |
 
-## Hardware gaps that actually need nonstandard support
+**Validated offline:** both GD32 targets build and link with the expected
+vectors, stack sizes and host UART reservations; only the nozzle's
+dictionary exposes its servo bridge. The native dictionaries are accepted
+by the Kalico host, and the packer matches both factory CRCs. This does
+not establish GD32 startup, ADC accuracy, transceiver turnaround, actual
+stall polarity, nozzle trigger latency, heater safety, or a full print.
 
-- **MCU target and packaging.** Stock reports GD32F303xe / xb at 120 MHz; the
-  tested Kalico revision has an STM32F103 target but no native GD32F303 board
-  selection. The STM32 compatibility build is a useful compiler/protocol
-  check, not proof of GD32 startup, ADC timing, UART or flash geometry.
-  The stock F021 OTA selects apps built at **0x08003000**. That 12 KiB
-  layout is not a menu option on this Kalico target. Don't use the default
-  offset, assume generic Creality flash tooling, or assume reverting the
-  Linux partition also reverts the MCUs. Establish a per-board recovery
-  path and reset/output behaviour before any physical test. A minimal
-  GD32 port or proven STM32 compatibility build with the right linker
-  and boot integration is separate from this config.
-- **X/Y closed-loop driver management.** Native step/dir is sufficient for
-  pulses, not for board wake, address selection, protection telemetry, or
-  entering/leaving stall mode. This needs a board-specific host module on
-  ttyS5. [OpenKlipper's motor bus](https://github.com/grant0013/K2-OpenKlipper/blob/main/docs/MOTOR-CONTROLLER.md)
-  is a reference; its GPIO wake sequencing/homing policy must be ported
-  and checked on this stack. Treat PB11/PB12 as servo signals and verify
-  mode and direction before XY home. This candidate follows the captured
-  F021 mapping (X PB11, Y PB12); Jacob's inverse naming is not by itself
-  evidence of a wiring fault.
-- **Extruder servo management.** Native step/dir/enable is mapped, but the
-  separate motor-management UART is behind the stock nozzle MCU. Stock
-  `transparent_send` is absent from the mainline dictionary, so a Python-only
-  transplant of the OEM adapter won't work. Use a small board-specific
-  UART transport on the nozzle MCU, or a verified independent host
-  adapter, plus the host driver. Probe and accelerometer do not require
-  that bridge. Do not put the nozzle UART on the host ttyS5 bus.
-- **CFS is out of scope for first motion.** It shares ttyS5 with X/Y;
-  a future CFS module needs a single arbiter for that serial port, not a
-  competing second reader. No CFS, proprietary PRTouch/accelerometer
-  module, reset override, bottom-Z sweep, or stock init macro is loaded.
+## Build and check
 
-## Commissioning order, at the bench only
-
-1. Prove logic-power-only transport and reset behaviour with independent
-   heater/motor power isolated and a verified recovery method. Boot only
-   a firmware image independently established for each physical board.
-   Start with `diagnostics.cfg`; verify flat ambient readings, raw CS1237
-   response and polarity, and accelerometer identity. A successful offline
-   test, or even an Identify response, doesn't test the real peripherals.
-2. Before enabling the candidate config, establish X/Y/E wake/protection
-   paths and independent means to stop motion/heat. Measure
-   `counts_per_gram`, unloaded `reference_tare_counts`, and
-   `sensor_orientation` on the assembled toolhead. See
-   [Kalico Load Cells](https://docs.kalico.gg/Load_Cell.html). Put real
-   calibration and the verified motor configuration in a local-only
-   `commissioned-local.cfg` beside `printer.cfg`. Never copy the test
-   fixture. The include is a deliberate barrier against accidental use,
-   not a hardware safety interlock.
-3. With physical clearance and heat still isolated, verify both stall
-   states and the native nozzle-to-main trigger-stop path before approaching
-   the bed. Z is driven entirely by the main board; the nozzle board
-   publishes the native contact trigger via Kalico's multi-MCU
-   synchronization, not through the OEM PA15–PC7 wire. At first contact,
-   use measured low-force limits and watch for latency/overshoot before
-   enabling pullback analysis or increasing speeds. Calibrate real Z
-   offset before printing.
-4. Separately validate thermistor curves, heater and fan polarity,
-   power/SSR control, fault handling and PID for your hardware. Candidate
-   limits and power caps are not safety certification. Scope completed
-   here is software startup only; no heater, motion, print, CFS or
-   recovery result is claimed.
-
-## Offline reproduction
-
-Tested against Kalico `d13618c659f49b1a9235c80a5b16fc4cc6967952`. From an
-environment with the Kalico Python dependencies, ARM cross-toolchain and
-host C compiler installed:
+Use a checkout that contains upstream Kalico
+`d13618c659f49b1a9235c80a5b16fc4cc6967952`. With an ARM GNU toolchain,
+newlib, host C compiler, and Kalico Python dependencies:
 
 ```sh
-sh smoke.sh /path/to/kalico /path/to/kalico-venv/bin/python
+bash build-native.sh /path/to/kalico /absolute/path/to/venv/bin/python ./k2-build
+bash smoke-native.sh ./k2-build /absolute/path/to/venv/bin/python
 ```
 
-The script builds a dictionary and runs both host configurations with
-Kalico's debugoutput backend; it checks that the uncommissioned printer
-config fails closed. It uses temporary directories and sends no serial
-commands. The dictionary validates command signatures and pin availability,
-not actual pin modes, clock accuracy, heating or moves.
+The build script creates a new directory with an isolated patched host
+and `main/out`, `nozzle/out` artifacts. It does not mutate the input
+checkout or write a serial device. The smoke test uses debugoutput and
+checks missing commissioning data and rejection of the wrong MCU
+dictionary. `dictionary-test.config` and `smoke.sh` remain the earlier
+unpatched compatibility check, not production firmware.
+
+`firmware/pack.py verify main|nozzle IMAGE` inspects a stock or candidate
+app. The `pack` subcommand requires an explicit three-digit metadata
+version and rejects cross-target images, missing linker placeholders
+and existing output files. It does not pick an install version or
+operate an updater. The exact K2 version-selection and bootloader
+handoff still need physical verification; do not infer either from
+the previously tested Linux OTA rollback.
+
+## What to prove on the bench
+
+1. With actuator supplies isolated and a per-board recovery path, prove both
+   UARTs cold-boot reliably and check heater/enable reset levels. Run
+   `diagnostics.cfg` to verify settled thermistor readings, CS1237 samples,
+   and accelerometer identity. Confirm the assumed 8 MHz reference and
+   actual app/bootloader flow on each board.
+2. Verify the toolboard's PB10/PB11 servo bus and transceiver turnaround.
+   The bridge deliberately mirrors the vendor use of a UART with no
+   explicit DE pin in software. It contains no CFS protocol, bootloader
+   commands, motor flash writes, or persistent tuning changes.
+3. Start from [commissioned-local.cfg.example](commissioned-local.cfg.example)
+   and use real load-cell calibration only. With the axes disabled and
+   clearance verified, `K_SERVO_INIT` explicitly wakes X/Y/E and verifies
+   addresses and protection mode. `K_SERVO_STATUS` reads their faults.
+   `K_SERVO_CLEAR_FAULTS` is explicit, only with drives disabled; it does
+   not suppress latched faults automatically. G28 refuses motion without
+   verified servo initialization, checks the relevant stall input before
+   each axis, and restores mode 2 after each XY home, including failures.
+   Confirm the real direction of both axes and the stall transitions under
+   supervision. No automatic startup wake is installed.
+4. Verify the nozzle-to-main native load-cell stop path before approaching
+   the bed. Establish force scale and orientation, set Z offset, and
+   validate heater inputs/outputs, fan polarity and PID separately. The
+   included limits and provisional thermistor curves are not validated
+   tuning. The host commissioning include does not replace hardware
+   interlocks.
+5. **CFS is still out of scope for this pass.** Disconnect it for first
+   motion. It shares ttyS5 with X/Y and will need a CFS protocol layer
+   that uses the same serial owner. There is also no custom bottom-Z
+   alignment routine in this config.
+
+The GPIO wake, frame format and stall policy were informed by
+[K2 OpenKlipper's motor protocol notes](https://github.com/grant0013/K2-OpenKlipper/blob/3477388ee346a84d1a6d498bc494001eff6d3f67/docs/MOTOR-CONTROLLER.md).
+The GD32/Kconfig/linker approach was adapted from
+[NebulaOS-KE's GD32F303RET6 patch](https://github.com/NebulaOS-KE/NebulaOS-klipper-mcu/blob/4bf643861161eb2280434a698c787ea0d33cb59c/patches/0001-stm32-add-native-gd32f303-ke-support.patch)
+for this Kalico revision, adding a distinct xB target and reserving the
+full K2 metadata field. [Creality's host CRC tool](https://github.com/CrealityOfficial/K2_Series_Klipper/blob/bc0a52078ace1e4d82995e396b38457b9f441024/tool/host_crc16.c)
+and the shipped main/nozzle pair establish the packing difference.
+Kalico patches and the servo add-on are GPLv3; see
+[the GPL copy](patches/COPYING.GPLv3). Original provenance for the
+stock pin map remains in [the schematic](interconnect.md).

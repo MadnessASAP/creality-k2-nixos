@@ -1,0 +1,189 @@
+diff --git a/src/Kconfig b/src/Kconfig
+index 12cb464d70148968916607e9d8fce76f4cdd56f3..9aad52e28d05adf6ccebe73246111f543d225707 100644
+--- a/src/Kconfig
++++ b/src/Kconfig
+@@ -54,6 +54,7 @@ config SERIAL_BOOTLOADER_SIDECHANNEL
+ config SERIAL_BAUD
+     depends on SERIAL
+     int "Baud rate for serial port" if LOW_LEVEL_OPTIONS
++    default 230400 if MACH_K2_GD32F303
+     default 250000
+     help
+         Specify the baud rate of the serial port. This should be set
+diff --git a/src/generic/armcm_link.lds.S b/src/generic/armcm_link.lds.S
+index 94dd2100d59631114943d02d188c689b4ef0bc4f..2ec8307f70192ff9be237102fe76251760bed697 100644
+--- a/src/generic/armcm_link.lds.S
++++ b/src/generic/armcm_link.lds.S
+@@ -22,9 +22,27 @@ SECTIONS
+         _text_vectortable_start = .;
+         KEEP(*(.vector_table))
+         _text_vectortable_end = .;
++#if !CONFIG_MACH_K2_GD32F303
++        *(.text .text.*)
++        *(.rodata .rodata*)
++#endif
++    } > rom
++
++#if CONFIG_MACH_K2_GD32F303
++    // Reserve the K2's 18-byte (12+2+4) header and two alignment bytes.
++    ASSERT(_text_vectortable_end <= CONFIG_FLASH_APPLICATION_ADDRESS + 0x200,
++           "K2 vector table overlaps the Creality header")
++    .creality_metadata CONFIG_FLASH_APPLICATION_ADDRESS + 0x200 : {
++        KEEP(*(.creality_metadata))
++    } > rom
++    ASSERT(SIZEOF(.creality_metadata) == 20,
++           "K2 Creality header window must occupy 20 bytes")
++
++    .text_app : {
+         *(.text .text.*)
+         *(.rodata .rodata*)
+     } > rom
++#endif
+ 
+     . = ALIGN(4);
+     _data_flash = .;
+diff --git a/src/stm32/Kconfig b/src/stm32/Kconfig
+index 4301d3c243317affc0bad1758ac32fe07a499dc8..21bee8bcb944227ada9189bf68cf9dc5e527b291 100644
+--- a/src/stm32/Kconfig
++++ b/src/stm32/Kconfig
+@@ -121,8 +121,19 @@ choice
+         bool "Nation N32G455"
+         select MACH_N32G45x
+         select MACH_STM32F1
++    config MACH_K2_GD32F303XE
++        bool "GD32F303RET6 (K2 main)"
++        select MACH_K2_GD32F303
++        select MACH_STM32F1
++    config MACH_K2_GD32F303XB
++        bool "GD32F303CBT6 (K2 nozzle)"
++        select MACH_K2_GD32F303
++        select MACH_STM32F1
+ endchoice
+ 
++config MACH_K2_GD32F303
++    bool
++
+ config MACH_STM32F103x6
+     depends on LOW_LEVEL_OPTIONS && MACH_STM32F103
+     bool "Only 10KiB of RAM (for rare stm32f103x6 variant)"
+@@ -188,7 +199,7 @@ config MCU
+     default "stm32f042x6" if MACH_STM32F042
+     default "stm32f070xb" if MACH_STM32F070
+     default "stm32f072xb" if MACH_STM32F072
+-    default "stm32f103xe" if MACH_STM32F103 || MACH_AT32F403
++    default "stm32f103xe" if MACH_STM32F103 || MACH_AT32F403 || MACH_K2_GD32F303
+     default "stm32f207xx" if MACH_STM32F207
+     default "stm32f401xc" if MACH_STM32F401
+     default "stm32f411xe" if MACH_STM32F411
+@@ -232,9 +243,12 @@ config CLOCK_FREQ
+     default 64000000 if MACH_N32G45x && STM32_CLOCK_REF_INTERNAL
+     default 128000000 if MACH_N32G45x
+     default 240000000 if MACH_AT32F403
++    default 120000000 if MACH_K2_GD32F303
+ 
+ config FLASH_SIZE
+     hex
++    default 0x80000 if MACH_K2_GD32F303XE
++    default 0x20000 if MACH_K2_GD32F303XB
+     default 0x8000 if MACH_STM32F031 || MACH_STM32F042 || MACH_STM32F070x6
+     default 0x20000 if (MACH_STM32F070 || MACH_STM32F072) && !MACH_STM32F070x6
+     default 0x10000 if MACH_STM32F103 || MACH_STM32L412 # Flash size of stm32f103x8 (64KiB)
+@@ -256,6 +270,8 @@ config RAM_START
+ 
+ config RAM_SIZE
+     hex
++    default 0x10000 if MACH_K2_GD32F303XE
++    default 0x8000 if MACH_K2_GD32F303XB
+     default 0x1000 if MACH_STM32F031
+     default 0x1800 if MACH_STM32F042
+     default 0x1800 if MACH_STM32F070x6
+@@ -308,6 +324,9 @@ config STM32_DFU_ROM_ADDRESS
+ 
+ choice
+     prompt "Bootloader offset"
++    default STM32_FLASH_START_3000 if MACH_K2_GD32F303
++    config STM32_FLASH_START_3000
++        bool "12KiB bootloader (Creality serial bootloader)" if MACH_K2_GD32F303
+     config STM32_FLASH_START_2000
+         bool "8KiB bootloader" if MACH_STM32F1 || MACH_STM32F070 || MACH_STM32G0 || MACH_STM32G4 || MACH_STM32F0x2
+     config STM32_FLASH_START_5000
+@@ -344,6 +363,7 @@ config FLASH_APPLICATION_ADDRESS
+     default 0x8000800 if STM32_FLASH_START_800
+     default 0x8001000 if STM32_FLASH_START_1000
+     default 0x8002000 if STM32_FLASH_START_2000
++    default 0x8003000 if STM32_FLASH_START_3000
+     default 0x8004000 if STM32_FLASH_START_4000
+     default 0x8005000 if STM32_FLASH_START_5000
+     default 0x8007000 if STM32_FLASH_START_7000
+@@ -409,6 +429,7 @@ config STM32F0_TRIM
+ 
+ choice
+     prompt "Communication interface"
++    default STM32_SERIAL_USART2 if MACH_K2_GD32F303
+     config STM32_USB_PA11_PA12
+         bool "USB (on PA11/PA12)" if HAVE_STM32_USBFS || HAVE_STM32_USBOTG
+         select USBSERIAL
+diff --git a/src/stm32/Makefile b/src/stm32/Makefile
+index e19671225e90ac3eaed4bc2a97ee59036a904a08..e677699ea79e2c0c59b0e317998aae0c640b316b 100644
+--- a/src/stm32/Makefile
++++ b/src/stm32/Makefile
+@@ -20,6 +20,7 @@ MCU_UPPER := $(shell echo $(CONFIG_MCU) | tr a-z A-Z | tr X x)
+ 
+ CFLAGS-$(CONFIG_MACH_STM32F0) += -mcpu=cortex-m0 -Ilib/stm32f0/include
+ CFLAGS-$(CONFIG_MACH_STM32F103) += -mcpu=cortex-m3
++CFLAGS-$(CONFIG_MACH_K2_GD32F303) += -mcpu=cortex-m4
+ CFLAGS-$(CONFIG_MACH_N32G45x) += -mcpu=cortex-m4 -Ilib/n32g45x/include
+ CFLAGS-$(CONFIG_MACH_STM32F1) += -Ilib/stm32f1/include
+ CFLAGS-$(CONFIG_MACH_STM32F2) += -mcpu=cortex-m3 -Ilib/stm32f2/include
+@@ -39,6 +40,7 @@ $(OUT)klipper.elf: $(OUT)src/generic/armcm_link.ld
+ # Add source files
+ src-y += stm32/watchdog.c stm32/clockline.c stm32/dfu_reboot.c
+ src-y += generic/crc16_ccitt.c
++src-$(CONFIG_MACH_K2_GD32F303) += stm32/gd32_creality_metadata.c
+ src-y += generic/armcm_boot.c generic/armcm_irq.c generic/armcm_reset.c
+ 
+ src-$(CONFIG_MACH_STM32F0) += stm32/stm32f0.c ../lib/stm32f0/system_stm32f0xx.c
+diff --git a/src/stm32/gd32_creality_metadata.c b/src/stm32/gd32_creality_metadata.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9283f862d06113756266bafad9e94d604e83eb6
+--- /dev/null
++++ b/src/stm32/gd32_creality_metadata.c
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Creality K2 app metadata placeholder. The packaging helper replaces
++// the first 18 bytes in place, leaving alignment and linked code unaffected.
++#include <stdint.h>
++
++const uint8_t k2_metadata[20]
++    __attribute__((section(".creality_metadata"), used)) = {
++    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
++    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
++};
+diff --git a/src/stm32/stm32f1.c b/src/stm32/stm32f1.c
+index a006dcb982e5092d52f50e8fe379e1283b75a519..f7b505f4601a4810e195b0df457fd1775e45b941 100644
+--- a/src/stm32/stm32f1.c
++++ b/src/stm32/stm32f1.c
+@@ -110,9 +110,11 @@ clock_setup(void)
+     RCC->CFGR = cfgr;
+     RCC->CR |= RCC_CR_PLLON;
+ 
+-    // Set flash latency
+-    if (!CONFIG_MACH_AT32F403)
+-        FLASH->ACR = (2 << FLASH_ACR_LATENCY_Pos) | FLASH_ACR_PRFTBE;
++    // At 120 MHz the GD32 target needs three flash wait states.
++    if (!CONFIG_MACH_AT32F403) {
++        uint32_t latency = CONFIG_MACH_K2_GD32F303 ? 3 : 2;
++        FLASH->ACR = (latency << FLASH_ACR_LATENCY_Pos) | FLASH_ACR_PRFTBE;
++    }
+ 
+     // Wait for PLL lock
+     while (!(RCC->CR & RCC_CR_PLLRDY))
+@@ -283,6 +285,8 @@ bootloader_request(void)
+         usb_hid_bootloader();
+     else if (CONFIG_STM32_FLASH_START_2000)
+         usb_stm32duino_bootloader();
++    else if (CONFIG_STM32_FLASH_START_3000)
++        NVIC_SystemReset();
+ }
+ 
+ 

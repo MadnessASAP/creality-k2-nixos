@@ -1,0 +1,131 @@
+diff --git a/src/stm32/Kconfig b/src/stm32/Kconfig
+index 8cd5abb7c4d929c8a6cc873826dc8854797eca47..546e25570d2562bf928e676310562c9591ff23b8 100644
+--- a/src/stm32/Kconfig
++++ b/src/stm32/Kconfig
+@@ -605,3 +605,11 @@ config K2_NOZZLE_MOTOR_UART
+     help
+         Bounded request/reply transport for the K2 extruder servo.
+         Do not enable on the main board, where these pins drive XY.
++
++config K2_SERVO_WAKE_PINS
++    bool "K2 closed-loop servo wake pin latch"
++    depends on MACH_K2_GD32F303 && STM32_SERIAL_USART2
++    help
++        Temporarily drives the documented address-select levels on
++        existing STEP/DIR outputs, only while their physical enables
++        are high (disabled). The states are restored after a timeout.
+diff --git a/src/stm32/Makefile b/src/stm32/Makefile
+index 7f923bf8a07d03cd8682dcc3f909f98da2f85b7e..b54b9a4bd506d6a7dbf2a2b12cfbec487514eedf 100644
+--- a/src/stm32/Makefile
++++ b/src/stm32/Makefile
+@@ -123,3 +123,4 @@ serialflash: $(OUT)klipper.bin
+ 	$(Q)stm32flash -w $< -v -g 0 $(FLASH_DEVICE)
+ 
+ src-$(CONFIG_K2_NOZZLE_MOTOR_UART) += stm32/k2_motor_uart.c
++src-$(CONFIG_K2_SERVO_WAKE_PINS) += stm32/k2_servo_wake.c
+diff --git a/src/stm32/k2_servo_wake.c b/src/stm32/k2_servo_wake.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..256a46283b9afc0b11f26c9a68f4b276575ee371
+--- /dev/null
++++ b/src/stm32/k2_servo_wake.c
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// K2 servo auto-address latch. Never reconfigure stepper GPIO modes.
++#include "autoconf.h"
++#include "board/irq.h"
++#include "board/misc.h"
++#include "command.h"
++#include "internal.h"
++#include "sched.h"
++
++#if CONFIG_MACH_K2_GD32F303XB
++#define PINS ((1u << 4) | (1u << 5))
++#define STEPS (1u << 5)
++#define HOLD_HIGH 0
++#define ENABLE_BANK GPIOB
++#define ENABLES (1u << 2)
++#else
++#define PINS ((1u << 7) | (1u << 8) | (1u << 9) | (1u << 10))
++#define STEPS ((1u << 8) | (1u << 10))
++#define HOLD_HIGH (1u << 7)
++#define ENABLE_BANK GPIOA
++#define ENABLES ((1u << 8) | (1u << 9))
++#endif
++
++static struct timer wake_timer;
++static uint32_t saved;
++static uint8_t armed;
++
++static void
++write_levels(uint32_t high)
++{
++    GPIOB->BSRR = high | ((PINS & ~high) << 16);
++}
++
++static void
++restore(void)
++{
++    if (armed) {
++        write_levels(saved);
++        armed = 0;
++    }
++}
++
++static uint_fast8_t
++wake_expired(struct timer *timer)
++{
++    restore();
++    return SF_DONE;
++}
++
++static uint8_t
++outputs_ready(void)
++{
++    // On this GPIO layout MODE!=0 and CNF=00 means push-pull output.
++    for (uint8_t i = 0; i < 16; ++i) {
++        uint32_t bit = 1u << i;
++        if (PINS & bit) {
++            uint32_t cr = i < 8 ? GPIOB->CRL : GPIOB->CRH;
++            uint32_t field = (cr >> ((i % 8) * 4)) & 15;
++            if (field < 1 || field > 3)
++                return 0;
++        }
++    }
++    return 1;
++}
++
++void
++command_k2_servo_hold(uint32_t *args)
++{
++    uint8_t status = 1;
++    uint32_t ms = args[0];
++    irqstatus_t irq = irq_save();
++    if (!armed && ms >= 100 && ms <= 4000
++        && (ENABLE_BANK->ODR & ENABLES) == ENABLES
++        && outputs_ready() && !(GPIOB->ODR & STEPS)) {
++        saved = GPIOB->ODR & PINS;
++        write_levels(HOLD_HIGH);
++        armed = 1;
++        wake_timer.func = wake_expired;
++        wake_timer.waketime = timer_read_time() + timer_from_us(ms * 1000);
++        sched_add_timer(&wake_timer);
++        status = 0;
++    }
++    irq_restore(irq);
++    sendf("k2_servo_hold_status status=%c", status);
++}
++DECL_COMMAND(command_k2_servo_hold, "k2_servo_hold timeout_ms=%hu");
++
++void
++command_k2_servo_release(uint32_t *args)
++{
++    irqstatus_t irq = irq_save();
++    if (armed) {
++        sched_del_timer(&wake_timer);
++        restore();
++    }
++    irq_restore(irq);
++    sendf("k2_servo_release_status status=%c", 0);
++}
++DECL_COMMAND(command_k2_servo_release, "k2_servo_release");
++DECL_SHUTDOWN(restore);
