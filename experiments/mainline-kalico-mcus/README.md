@@ -84,7 +84,10 @@ the previously tested Linux OTA rollback.
 
 The CFS does not need a different MCU build. Stage the GPLv3 host driver
 from the pinned [K2 OpenKlipper checkout](https://github.com/grant0013/K2-OpenKlipper/tree/3ad2793c488885a20d40530ecd79365ebc21b066)
-after running `build-native.sh`:
+after running `build-native.sh`. The overlay installer extracts `k2_cfs.py`
+from that checkout, applies the adapter in a staging directory, and copies
+the two extras into the built Kalico host. Do not apply the CFS patch
+directly to mainline Kalico:
 
 ```sh
 bash install-cfs-overlay.sh /path/to/K2-OpenKlipper ./k2-build
@@ -120,13 +123,25 @@ continues to use its separate MCU UART bridge.
    A–D and invoke the CFS transaction while printing. Alternatively use
    `CFS_TOOLCHANGE SLOT=B` in the slicer's change hook, not both. Stock
    Creality start/end commands and the OpenKlipper touchscreen/slot macros
-   are not installed. Set appropriate slicer targets and use the full purge
-   for different materials until transitions are proven.
+   are not installed. In particular, [OrcaSlicer 2.5.3's stock K2 0.4 mm preset](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.3/resources/profiles/Creality/machine/Creality%20K2%200.4%20nozzle.json)
+   calls those stock macros, emits an initial T before its explicit M109,
+   and adds its own tool-change travel. Don't use its scripts unmodified.
+   Inspect a two-tool export with B first and C second: expect one
+   `CFS_PRINT_START SLOT=B CONFIRM=1` after home/heat/safe Z and before
+   the first T or model extrusion, then one change to C (`T2` or
+   `CFS_TOOLCHANGE SLOT=C`). Use the full purge between different
+   materials until transitions are proven.
 4. Stop the print on a failed commissioning test. Once normal operation is
    proven, the profile's RESUME runs the pending CFS retry before native
    Kalico resumes. No background preloading, grab, or multi-box support is
-   enabled. Do not infer physical cutting, rewind, or purge success from
-   the offline smoke test.
+   enabled. **Supervised prints only:** the inherited nozzle sensor does
+   not pause on runout and CFS bus polling is disabled by default. Neither
+   an empty spool nor a clog is guaranteed to stop the print. To commission
+   runout handling separately, verify that an unexpected filament loss
+   pauses, a deliberate cut/unload does not, and the sensor is re-enabled
+   after a failed cut/unload. Do not qualify auto-refill or unattended
+   resume on the strength of those checks. The offline smoke test also
+   does not prove physical cutting, rewind, or purge.
 
 The CFS protocol and high-level transaction are from the pinned
 [K2 OpenKlipper CFS driver](https://github.com/grant0013/K2-OpenKlipper/blob/3ad2793c488885a20d40530ecd79365ebc21b066/klippy/extras/k2_cfs.py)
