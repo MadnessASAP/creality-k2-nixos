@@ -26,17 +26,16 @@ if run printer || ! grep -q 'commissioned-local.cfg.*does not exist' "$tmp/print
     cat "$tmp/printer.log" >&2
     exit 1
 fi
+# A calibration-only local include must still load the tracked servo guard.
 # Fake probe calibration exists only in debugoutput.
 cat >"$tmp/commissioned-local.cfg" <<'CONFIG'
-[k2_servo]
 [load_cell_probe]
 counts_per_gram: 100
 reference_tare_counts: 0
 CONFIG
 run printer || { cat "$tmp/printer.log"; exit 1; }
 grep -q "CS1237 starting 'load_cell_probe'" "$tmp/printer.log"
-# Verify loading the servo module fails with a mainboard dictionary standing
-# in for the toolboard. Only the nozzle build supplies the bridge command.
+# The tracked guard must refuse XY motion before servo initialization.
 printf 'G28 X\nK_SERVO_INIT\n' >"$tmp/input.gcode"
 if run printer || ! grep -q 'K2 servo protection unverified' "$tmp/printer.log" \
     || ! grep -q 'K2 servo I/O disabled in debugoutput' "$tmp/printer.log"; then
@@ -44,6 +43,8 @@ if run printer || ! grep -q 'K2 servo protection unverified' "$tmp/printer.log" 
     exit 1
 fi
 printf 'STATUS\n' >"$tmp/input.gcode"
+
+# Only the nozzle build supplies the bridge command.
 nozzle=$main
 if run printer || ! grep -q 'k2_uart_enable\|k2_uart_exchange' "$tmp/printer.log"; then
     cat "$tmp/printer.log" >&2

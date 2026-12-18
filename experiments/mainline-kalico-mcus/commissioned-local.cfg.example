@@ -1,7 +1,5 @@
 # Copy only when commissioning; fill in real probe calibration yourself.
-# Requires the paired native MCU builds and host/k2_servo.py in klippy/extras.
-[k2_servo]
-serial: /dev/ttyS5
+# The tracked printer.cfg loads the mandatory servo guard.
 
 # [load_cell_probe]
 # counts_per_gram: measured value

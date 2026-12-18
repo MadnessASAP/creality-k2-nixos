@@ -32,9 +32,10 @@ bash smoke-native.sh ./k2-build /absolute/path/to/venv/bin/python
 The build script creates a new directory with an isolated patched host
 and `main/out`, `nozzle/out` artifacts. It does not mutate the input
 checkout or write a serial device. The smoke test uses debugoutput and
-checks missing commissioning data and rejection of the wrong MCU
-dictionary. `dictionary-test.config` and `smoke.sh` remain the earlier
-unpatched compatibility check, not production firmware.
+checks missing commissioning data, verifies that a calibration-only include
+still blocks G28 X before servo initialization, and rejects the wrong MCU
+dictionary. `dictionary-test.config` and `smoke.sh` are for the unpatched
+diagnostics compatibility check, not the commissioned printer profile.
 
 `firmware/pack.py verify main|nozzle IMAGE` inspects a stock or candidate
 app. The `pack` subcommand requires an explicit three-digit metadata
@@ -56,9 +57,10 @@ the previously tested Linux OTA rollback.
    explicit DE pin in software. It contains no CFS protocol, bootloader
    commands, motor flash writes, or persistent tuning changes.
 3. Start from [commissioned-local.cfg.example](commissioned-local.cfg.example)
-   and use real load-cell calibration only. With the axes disabled and
-   clearance verified, `K_SERVO_INIT` explicitly wakes X/Y/E and verifies
-   addresses and protection mode. `K_SERVO_STATUS` reads their faults.
+   and use real load-cell calibration only. The tracked profile owns
+   `[k2_servo]`; remove that section from an older local include. With the
+   axes disabled and clearance verified, `K_SERVO_INIT` explicitly wakes
+   X/Y/E and verifies addresses and protection mode. `K_SERVO_STATUS` reads their faults.
    `K_SERVO_CLEAR_FAULTS` is explicit, only with drives disabled; it does
    not suppress latched faults automatically. G28 refuses motion without
    verified servo initialization, checks the relevant stall input before
@@ -66,11 +68,13 @@ the previously tested Linux OTA rollback.
    Confirm the real direction of both axes and the stall transitions under
    supervision. No automatic startup wake is installed.
 4. Verify the nozzle-to-main native load-cell stop path before approaching
-   the bed. Establish force scale and orientation, set Z offset, and
-   validate heater inputs/outputs, fan polarity and PID separately. The
-   included limits and provisional thermistor curves are not validated
-   tuning. The host commissioning include does not replace hardware
-   interlocks.
+   the bed. After measuring force scale and orientation, use
+   `LOAD_CELL_TEST_TAP TAPS=3 TIMEOUT=30` to check tap detection without
+   commanding motion. It does not verify physical Z stopping distance.
+   Set Z offset and validate heater inputs/outputs, fan polarity and PID
+   separately. The included limits and provisional thermistor curves are
+   not validated tuning. The host commissioning include does not replace
+   hardware interlocks.
 5. **CFS is still out of scope for this pass.** Disconnect it for first
    motion. It shares ttyS5 with X/Y and will need a CFS protocol layer
    that uses the same serial owner. There is also no custom bottom-Z

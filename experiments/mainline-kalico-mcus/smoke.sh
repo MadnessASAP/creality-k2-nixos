@@ -32,13 +32,6 @@ if run printer || ! grep -q 'commissioned-local.cfg.*does not exist' "$tmp/print
     exit 1
 fi
 
-# Only in this disposable debugoutput directory. Never install this
-# fixture or mistake its artificial calibration for a real measurement.
-cat >"$tmp/commissioned-local.cfg" <<'EOF'
-[load_cell_probe]
-counts_per_gram: 100
-reference_tare_counts: 0
-EOF
-run printer || { cat "$tmp/printer.log"; exit 1; }
-grep -q "CS1237 starting 'load_cell_probe' measurements" "$tmp/printer.log" || { cat "$tmp/printer.log"; exit 1; }
-printf 'PASS: diagnostic and candidate configs configure both MCU dictionaries and start CS1237 in debugoutput; uncommissioned candidate is rejected.\n'
+# A commissioned printer.cfg requires the patched nozzle dictionary and
+# host overlay. Use smoke-native.sh to test it; do not strip its guard.
+printf 'PASS: diagnostic config starts CS1237 in debugoutput; uncommissioned candidate is rejected.\n'
