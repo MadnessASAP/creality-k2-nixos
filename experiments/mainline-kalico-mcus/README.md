@@ -9,6 +9,7 @@ separate F021 bring-up path; it does not change the NixOS service or seed.
 | [App packer](firmware/pack.py) | Verified stock-format in-place header writing: main is CRC-16/XMODEM (0x1021), nozzle is non-reflected 0x8005 (init 0), both use a 32-bit length. Verified against the two stock binaries in the F021 OTA. |
 | [Servo add-on](host/k2_servo.py) | Explicit wake/addressing, protection queries, optional explicit fault clear, and native G28 wrapped with read-back stall mode and protected-mode restoration. The main servo bus is ttyS5. E uses the bounded PB10/PB11 nozzle-side UART patch. |
 | [Diagnostics](diagnostics.cfg) | Native two-MCU CS1237 raw acquisition, LIS2DW and thermistor inputs; no host-configured motion or heat outputs. |
+| [CFS candidate](printer-cfs.cfg) | Optional, one stock box with slots A–D on the same serialized ttyS5 connection as X/Y. Sensor, cutter, chute, load/rewind, purge and tool changes; actuation disabled until locally commissioned. |
 | [Printer candidate](printer.cfg) | Native CoreXY, Z TMC2208, CS1237 load-cell probe, heater/fans, filament sensor and mesh. Only the closed-loop servo path needs the board-specific host add-on for this candidate. |
 
 **Validated offline:** both GD32 targets build and link with the expected
@@ -75,10 +76,63 @@ the previously tested Linux OTA rollback.
    separately. The included limits and provisional thermistor curves are
    not validated tuning. The host commissioning include does not replace
    hardware interlocks.
-5. **CFS is still out of scope for this pass.** Disconnect it for first
-   motion. It shares ttyS5 with X/Y and will need a CFS protocol layer
-   that uses the same serial owner. There is also no custom bottom-Z
-   alignment routine in this config.
+5. Use the plain `printer.cfg` for first motion, then commission the optional
+   CFS profile below. Neither profile includes a custom bottom-Z alignment
+   routine.
+
+## Optional F021 CFS profile
+
+The CFS does not need a different MCU build. Stage the GPLv3 host driver
+from the pinned [K2 OpenKlipper checkout](https://github.com/grant0013/K2-OpenKlipper/tree/3ad2793c488885a20d40530ecd79365ebc21b066)
+after running `build-native.sh`:
+
+```sh
+bash install-cfs-overlay.sh /path/to/K2-OpenKlipper ./k2-build
+bash smoke-cfs.sh ./k2-build /absolute/path/to/venv/bin/python
+```
+
+Use [printer-cfs.cfg](printer-cfs.cfg) as the top-level config. Keep real
+probe calibration in `commissioned-local.cfg`; copy
+[cfs-local.cfg.example](cfs-local.cfg.example) to `cfs-local.cfg` and set
+the virtual-SD directory. The single serial owner in `k2_servo` arbitrates
+both X/Y and CFS on `/dev/ttyS5` at 230400. Do not run the stock CFS
+service or another serial client on that bus. The nozzle's E servo
+continues to use its separate MCU UART bridge.
+
+1. Leave CFS actuation disabled. After the normal servo checks, run
+   `CFS_CONNECT` then `CFS_STATUS` and `CFS_CUTTER_SENSOR`. The CFS connect
+   command checks address 1 and can explicitly discover/assign a cold
+   unaddressed box after servo initialization. It will not boot a CFS from
+   its loader. Verify slot, buffer, nozzle switch and cutter sensor states
+   before any move.
+2. Verify the F021's negative-X cutter travel, rear chute Y and brush
+   clearance physically. Keep the standard bed area in the slicer.
+   Set the measured service limits and cutter position in
+   `cfs-local.cfg` before enabling actuation. The profile rejects cutter,
+   purge and brush coordinates outside configured travel; this does not
+   verify clearances. After homing and heating, verify the cutter with
+   `CFS_CUTTER_CALIBRATE METHOD=SENSOR CONFIRM=1`, then run a supervised
+   `CFS_CHANGE_SLOT SLOT=A CONFIRM=1` and A→B swap before trying a print.
+   These operations require safe Z clearance (normally at least 5 mm).
+3. For a virtual-SD print, home, heat and move to safe Z before
+   `CFS_PRINT_START SLOT=A CONFIRM=1` (use the first tool's slot). This
+   must run from print-start G-code before model extrusion. T0–T3 select
+   A–D and invoke the CFS transaction while printing. Alternatively use
+   `CFS_TOOLCHANGE SLOT=B` in the slicer's change hook, not both. Stock
+   Creality start/end commands and the OpenKlipper touchscreen/slot macros
+   are not installed. Set appropriate slicer targets and use the full purge
+   for different materials until transitions are proven.
+4. Stop the print on a failed commissioning test. Once normal operation is
+   proven, the profile's RESUME runs the pending CFS retry before native
+   Kalico resumes. No background preloading, grab, or multi-box support is
+   enabled. Do not infer physical cutting, rewind, or purge success from
+   the offline smoke test.
+
+The CFS protocol and high-level transaction are from the pinned
+[K2 OpenKlipper CFS driver](https://github.com/grant0013/K2-OpenKlipper/blob/3ad2793c488885a20d40530ecd79365ebc21b066/klippy/extras/k2_cfs.py)
+and its [protocol notes](https://github.com/grant0013/K2-OpenKlipper/blob/3ad2793c488885a20d40530ecd79365ebc21b066/docs/CFS-PROTOCOL.md).
+Their attribution remains in the upstream source; the adapter and bus
+are GPLv3, with license at [patches/COPYING.GPLv3](patches/COPYING.GPLv3).
 
 The GPIO wake, frame format and stall policy were informed by
 [K2 OpenKlipper's motor protocol notes](https://github.com/grant0013/K2-OpenKlipper/blob/3477388ee346a84d1a6d498bc494001eff6d3f67/docs/MOTOR-CONTROLLER.md).

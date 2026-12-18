@@ -60,6 +60,7 @@ class K2Servo:
         self.nozzle = self.printer.lookup_object("mcu nozzle_mcu")
         self.port = config.get("serial", "/dev/ttyS5")
         self.ser = None
+        self.bus_mutex = self.reactor.mutex()
         self.token = 0
         self.addressed = False
         self.ready = False
@@ -113,29 +114,40 @@ class K2Servo:
     def _pause(self, seconds):
         self.reactor.pause(self.reactor.monotonic() + seconds)
 
-    def _xy_xfer(self, packet, addr, request, size):
-        try:
-            if self.ser is None:
-                self.ser = serial.Serial(
-                    self.port, 230400, timeout=0, write_timeout=0.05,
-                    exclusive=True,
-                )
-            self.ser.reset_input_buffer()
-            if self.ser.write(packet) != len(packet):
-                raise OSError("short write")
-            if size is None:
-                return None
-            deadline = self.reactor.monotonic() + 0.12
-            raw = b""
-            while self.reactor.monotonic() < deadline:
-                raw = (raw + self.ser.read(128))[-192:]
-                found = reply(raw, addr, request, size)
-                if found is not None:
-                    return found
-                self._pause(0.002)
-        except OSError as exc:
-            raise self.printer.command_error("K2 XY servo UART: %s" % (exc,))
+    def shared_xfer(self, packet, match, timeout, max_frame=192):
+        """Only ttyS5 owner. The lock spans write and fragmented reply."""
+        self._require_live()
+        with self.bus_mutex:
+            try:
+                if self.ser is None:
+                    self.ser = serial.Serial(
+                        self.port, 230400, timeout=0, write_timeout=0.05,
+                        exclusive=True,
+                    )
+                port = self.ser
+                port.reset_input_buffer()
+                if port.write(packet) != len(packet):
+                    raise OSError("short write")
+                if match is None:
+                    return None
+                deadline = self.reactor.monotonic() + timeout
+                raw = b""
+                while self.reactor.monotonic() < deadline:
+                    if self.ser is not port:
+                        raise OSError("bus closed during exchange")
+                    raw += port.read(128)
+                    found = match(raw)
+                    if found is not None:
+                        return found
+                    raw = raw[-max_frame:]
+                    self._pause(0.002)
+            except OSError as exc:
+                raise self.printer.command_error("K2 shared UART: %s" % (exc,))
         return None
+
+    def _xy_xfer(self, packet, addr, request, size):
+        match = None if size is None else lambda raw: reply(raw, addr, request, size)
+        return self.shared_xfer(packet, match, 0.12)
 
     def _exchange(self, name, addr, request, size=None):
         packet = frame(addr, request)
@@ -187,8 +199,8 @@ class K2Servo:
 
     def _pulse_idle(self):
         self._require_live()
-        # G-code mutex is held by callers. No stock update service or CFS
-        # process may share ttyS5. Firmware independently checks EN and STEP.
+        # G-code mutex is held by callers. This process alone owns ttyS5.
+        # Firmware independently checks EN and STEP.
         self.printer.lookup_object("toolhead").wait_moves()
         enable = self.printer.lookup_object("stepper_enable")
         if any(

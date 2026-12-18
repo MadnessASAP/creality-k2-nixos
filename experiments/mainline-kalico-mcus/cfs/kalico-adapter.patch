@@ -1,0 +1,173 @@
+--- a/klippy/extras/k2_cfs.py
++++ b/klippy/extras/k2_cfs.py
+@@ -49,6 +49,8 @@
+ import re
+ import struct
+ import logging
++
++from .k2_cfs_bus import CFSBus
+ 
+ 
+ # Box status byte (the first payload byte of every reply): Creality's own
+@@ -300,7 +302,7 @@
+ 
+     def __init__(self, config):
+         self.printer = config.get_printer()
+-        self.addr = config.getint('addr', 1, minval=1, maxval=127)
++        self.addr = config.getint('addr', 1, minval=1, maxval=1)
+         # cfs_fitted: auto (default) works like stock: no CFS found at
+         # startup means the rear spool holder (external spool), and a CFS
+         # plugged in later is picked up while idle. True expects a CFS and
+@@ -653,6 +655,25 @@
+             'cutter_cal_min_x', -9.5, minval=-11.)
+         self.cutter_cal_max_x = config.getfloat(
+             'cutter_cal_max_x', -5.5, maxval=0.)
++        if self.allow_actuation:
++            x = config.getsection('stepper_x')
++            y = config.getsection('stepper_y')
++            x_min = x.getfloat('position_min')
++            x_max = x.getfloat('position_max')
++            y_min = y.getfloat('position_min')
++            y_max = y.getfloat('position_max')
++            xs = (self.cutter_cut_x, self.cutter_release_x, self.cutter_x,
++                  self.purge_x, self.purge_entry_x, self.purge_gate_x,
++                  self.purge_return_x, self.clean_plate_x, self.clean_left_x,
++                  self.clean_right_x, self.clean_circle_left_x - 4.,
++                  self.clean_circle_left_x + 8., self.clean_circle_right_x - 8.,
++                  self.clean_circle_right_x + 4., self.clean_brush_left_x,
++                  self.clean_brush_right_x)
++            ys = (self.cutter_y, self.purge_safe_y, self.purge_y,
++                  self.clean_y - 4., self.clean_y + 4.)
++            if not all(x_min <= v <= x_max for v in xs) or not all(
++                    y_min <= v <= y_max for v in ys):
++                raise config.error("CFS cutter/purge/wipe route is outside XY limits")
+         self.bus = None
+         self.status = {'fitted': self.fitted,
+                        'fitted_setting': self.fitted_mode, 'detected': None,
+@@ -760,25 +781,30 @@
+                 self._select_tool(gcmd, selected_slot)
+             self.gcode.register_command(
+                 'T%d' % tool, select_tool,
+-                desc="Arm already-selected CFS slot %s" % slot)
++                desc="Select CFS slot %s" % slot)
+ 
+     def _handle_connect(self):
+-        self.bus = self.printer.lookup_object('k2_motor_bus')
+-        if self.fitted_mode == 'no':
+-            self.bus.cfs_detect = False
++        self.bus = CFSBus(self.printer.lookup_object('k2_servo'),
++                          self.addr, self.allow_actuation)
++        self.printer.register_event_handler(
++            "virtual_sdcard:reset_file", self._clear_pending_change)
++        self.gcode.register_command('CFS_CONNECT', self.cmd_CFS_CONNECT,
++                                    desc="Query or assign the one CFS box")
+ 
+     def _handle_ready(self):
+-        reactor = self.printer.get_reactor()
+-        if self.fitted_mode == 'no':
+-            return
+-        self.ready_time = reactor.monotonic()
+-        reactor.register_timer(self._report_detection,
+-                               reactor.monotonic() + 5.)
+-        if self.env_poll_interval > 0.:
++        if self.fitted and self.env_poll_interval > 0.:
++            reactor = self.printer.get_reactor()
+             reactor.register_timer(self._env_poll, reactor.monotonic() + 5.)
+-        # Stock idles with pre-loading on, so a spool pushed into a slot is
+-        # drawn in. Give k2_motor_bus time to address the CFS first.
+-        reactor.register_timer(self._idle_preload, reactor.monotonic() + 8.)
++
++    def cmd_CFS_CONNECT(self, gcmd):
++        if not self.fitted:
++            raise gcmd.error("CFS is disabled in this profile")
++        self._require_idle(gcmd)
++        if not self.bus.address_cfs():
++            raise gcmd.error("No CFS app replied; check cable/power and start it under stock if it is in its loader")
++        self.status.update(detected=True, online=True,
++                           uniid=self.bus.cfs_found_uniid.hex())
++        gcmd.respond_info("CFS connected at address 1")
+ 
+     def _report_detection(self, eventtime):
+         # k2_motor_bus looks for the CFS at ready, after the motor wake
+@@ -867,6 +893,8 @@
+         return eventtime + self.reprobe_interval
+ 
+     def _require_cfs(self, gcmd):
++        if not self.bus.cfs_detected:
++            raise gcmd.error("Run CFS_CONNECT first")
+         if not self.fitted:
+             raise gcmd.error(
+                 "No CFS %s: the printer uses the rear spool holder. Use"
+@@ -907,7 +935,7 @@
+ 
+     def _env_poll(self, eventtime):
+         interval = self.env_poll_interval
+-        if not self.fitted:
++        if not self.fitted or not self.bus.cfs_detected:
+             return eventtime + interval
+         if self.status.get('online') and self.status.get('detected') is False:
+             # Answered later than the startup check
+@@ -1521,7 +1549,9 @@
+     def _require_actuation(self, gcmd):
+         if not self.allow_actuation:
+             raise gcmd.error(
+-                "CFS actuation is disabled; set allow_actuation: true")
++                "CFS actuation is disabled; commission the CFS route first")
++        if not self.bus.servo.ready:
++            raise gcmd.error("CFS actuation requires K_SERVO_INIT")
+ 
+     def _run_actuation(self, name, payload, timeout=0.2):
+         reactor = self.printer.get_reactor()
+@@ -1745,6 +1775,10 @@
+                 raise gcmd.error(
+                     "No CFS on this printer: only T0 (the rear spool) exists")
+             return
++        if self._printing():
++            self.cmd_CFS_TOOLCHANGE(self.gcode.create_gcode_command(
++                "CFS_TOOLCHANGE", "", {"SLOT": slot, "TOOL": str(ord(slot) - ord("A"))}))
++            return
+         # Same reason as cmd_CFS_TOOLCHANGE: this is the T<n> after a
+         # START_PRINT with no TOOL=, and outside a print from a file
+         self.gcode.run_script_from_command("M400")
+@@ -1790,12 +1824,7 @@
+         homed = toolhead.get_status(0.).get('homed_axes', '')
+         position = toolhead.get_position()
+         if gcmd.get_int('UNHOMED_Z', 0, minval=0, maxval=1):
+-            # Nozzle cleaning before Z is known (G28, NOZZLE_DEEP_CLEAN),
+-            # like stock's BOX_NOZZLE_CLEAN. The caller has dropped the bed
+-            # 5 mm, so only X and Y must be homed.
+-            if not all(axis in homed for axis in 'xy'):
+-                raise gcmd.error("%s requires X and Y homed" % command)
+-            return position
++            raise gcmd.error("CFS moves require Z to be homed")
+         if not all(axis in homed for axis in 'xyz'):
+             raise gcmd.error(
+                 "CFS move requires X, Y, and Z homed")
+@@ -1970,7 +1999,7 @@
+         if method not in ('SENSOR', 'STALL'):
+             raise gcmd.error("METHOD must be SENSOR or STALL")
+         if method == 'STALL':
+-            return self._cutter_calibrate_stall(gcmd)
++            raise gcmd.error("Use METHOD=SENSOR with the Kalico servo driver")
+         self._require_idle(gcmd)
+         self._require_safe_motion(gcmd, "CFS_CUTTER_CALIBRATE")
+         if (self._nozzle_has_filament() is True
+@@ -3589,16 +3618,8 @@
+         self.status['last_change_error'] = reason[:200]
+         logging.info("k2_cfs: colour change %s failed, pausing: %s",
+                      self.status['change_pending'], reason)
+-        # What the PAUSE macro would record: RESUME reheats to these after
+-        # an idle timeout, and old values would be from an earlier pause
+-        bed = self.printer.lookup_object('heater_bed', None)
+-        bed_target = bed.get_status(0.).get('target', 0.) if bed else 0.
+-        self.gcode.run_script_from_command(
+-            "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=extruder_target"
+-            " VALUE=%.1f\n"
+-            "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=bed_target VALUE=%.1f"
+-            % (ctx['purge_temp'], bed_target))
+-        self.gcode.run_script_from_command("PAUSE_BASE")
++        # Native Kalico PAUSE records position and pauses virtual SD.
++        self.gcode.run_script_from_command("PAUSE")
+         gcmd.respond_raw(
+             "!! Colour change to slot %s failed: %s Print paused at the"
+             " chute with the nozzle hot. Check slot %s (a tangle, the spool"

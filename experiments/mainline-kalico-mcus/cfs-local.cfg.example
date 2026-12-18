@@ -1,0 +1,18 @@
+# Copy to cfs-local.cfg. Edit virtual-SD path for your host.
+[virtual_sdcard]
+path: ~/printer_data/gcodes
+
+# Leave the base XY limits and allow_actuation: false for CFS_STATUS,
+# CFS_RFID_READ and cutter/nozzle input checks. CFS_CONNECT may assign an
+# address after K_SERVO_INIT but neither command moves CFS or printer motors.
+#
+# After physically verifying these service ranges and cutter calibration
+# on your exact F021, uncomment and edit the matching overrides below.
+# Values here are reference geometry, not a measured cutter calibration.
+# [stepper_x]
+# position_min: -12
+# [stepper_y]
+# position_max: 296.5
+# [k2_cfs]
+# allow_actuation: true
+# cutter_cut_x: -7.2
